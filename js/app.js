@@ -247,15 +247,40 @@ function loginScreen() {
       <div class="form"><div class="field"><label for="em">Correo institucional</label><input class="input" id="em" type="email" autocomplete="username" required></div>
       <div class="field"><label for="pw">Contraseña</label><input class="input" id="pw" type="password" autocomplete="current-password" required></div>
       <div id="lerr" class="small" style="color:var(--down)"></div><button class="btn primary" type="submit">Ingresar</button>
-      <p class="small muted">Las cuentas las crea un administrador desde Supabase (Authentication &gt; Users).</p></div></form></div>`;
+      <button class="btn ghost sm" type="button" id="forgot">Olvidé mi clave</button>
+      <p class="small muted">Las cuentas las crea un administrador. Si recibió una invitación, abra el enlace del correo para crear su clave.</p></div></form></div>`;
+    $('#forgot').onclick = forgotPassword;
     $('#lf').onsubmit = async (e) => { e.preventDefault(); try { await signIn($('#em').value, $('#pw').value); res(); } catch (err) { $('#lerr').textContent = err.message; } };
   });
+}
+
+// Invitación o recuperación de clave: el enlace del correo trae type=invite|recovery en la URL.
+const AUTH_FLOW = /type=(invite|recovery)/.test(location.hash) ? (location.hash.includes('type=recovery') ? 'recovery' : 'invite') : null;
+function setPasswordScreen(kind) {
+  return new Promise((res) => {
+    document.body.innerHTML = `<div class="login"><form class="card" id="spf" style="width:min(420px,100%);padding:30px">
+      <div class="brand" style="padding:0 0 18px"><div class="brand-mark">UTE</div><div><b>Creator Intelligence</b><span>${kind === 'invite' ? 'Bienvenido: cree su clave' : 'Cree una clave nueva'}</span></div></div>
+      <div class="form"><div class="field"><label for="np1">Clave nueva (mínimo 8 caracteres)</label><input class="input" id="np1" type="password" autocomplete="new-password" minlength="8" required></div>
+      <div class="field"><label for="np2">Repita la clave</label><input class="input" id="np2" type="password" autocomplete="new-password" minlength="8" required></div>
+      <div id="sperr" class="small" style="color:var(--down)"></div><button class="btn primary" type="submit">Guardar clave y entrar</button></div></form></div>`;
+    $('#spf').onsubmit = async (e) => { e.preventDefault(); const a = $('#np1').value, b = $('#np2').value;
+      if (a !== b) { $('#sperr').textContent = 'Las claves no coinciden.'; return; }
+      const { error } = await store.supabase.auth.updateUser({ password: a });
+      if (error) { $('#sperr').textContent = error.message; return; }
+      history.replaceState(null, '', location.pathname + '#dashboard'); res(); };
+  });
+}
+async function forgotPassword() {
+  const email = $('#em').value.trim(); if (!email) { $('#lerr').textContent = 'Escriba su correo y vuelva a pulsar "Olvidé mi clave".'; return; }
+  const { error } = await store.supabase.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+  $('#lerr').textContent = error ? error.message : 'Si el correo está registrado, le llegará un enlace para crear una clave nueva.';
 }
 
 // ---------- Inicio ----------
 async function boot() {
   document.body.innerHTML = '<div class="login"><p class="muted">Cargando plataforma…</p></div>';
   const mode = await store.init();
+  if (mode === 'supabase' && AUTH_FLOW && (await loadProfile())) await setPasswordScreen(AUTH_FLOW);
   if (mode === 'supabase' && !(await loadProfile())) await loginScreen();
   try { await store.load(); } catch (e) {
     document.body.innerHTML = `<div class="login"><div class="card" style="max-width:520px"><h2>No se pudo cargar la información</h2><p>${esc(e.message)}</p><p class="small muted">Revise la URL y la clave pública en js/config.js y que el esquema SQL esté creado.</p></div></div>`; return;
