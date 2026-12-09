@@ -1086,3 +1086,10 @@ select option, select optgroup { background: #fff !important; color: #292929 !im
 .tp-big{font-size:18px}
 .tp-table .ctt b{display:block;max-width:420px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tp-plat .chip-x{background:#fff;color:#0F4495;border:1px solid #c9d3e3}.tp-plat .chip-x.on{background:#0F4495;color:#fff;border-color:#0F4495}
+/* Seguidores */
+.fol-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:12px}
+.fol-card{border:1px solid #e6e9ee;border-top:4px solid var(--pc);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.fol-now b{font-size:30px;display:block;line-height:1.1}.fol-now span{font-size:12px;color:#5b6470}
+.fol-net{display:flex;flex-direction:column}.fol-net span{font-size:12px;color:#5b6470}.fol-net b{font-size:22px}
+.fol-gl{display:flex;gap:16px;font-size:13px}
+.fol-sub{margin:6px 0;font-size:13px;color:#5b6470}

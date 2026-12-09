@@ -82,6 +82,49 @@ async function syncIgStories(db: any, acc: any, token: string, today: string, lo
   }
 }
 
+/** Día calendario (Ecuador) al que corresponde un valor diario de Meta (end_time = fin del día). */
+const dayOfEnd = (endTime: string) => new Date(new Date(endTime).getTime() - 86400000 + 12 * 3600000).toISOString().slice(0, 10);
+
+/**
+ * Historial de seguidores hacia atrás. Solo se insertan días que faltan (nunca se modifica un día guardado).
+ * Facebook: page_follows entrega el total real por día (ventanas de 90 días, hasta 180 días atrás).
+ * Instagram: follows_and_unfollows entrega ganados y perdidos por día (últimos 29 días); el total diario
+ * no lo entrega, así que queda vacío en esos días (no se reconstruye).
+ */
+async function backfillFollowers(db: any, acc: any, token: string, log: any) {
+  const { data: have } = await db.from('account_snapshots').select('date').eq('account_id', acc.id);
+  const got = new Set((have || []).map((r: any) => r.date));
+  const yesterday = ecDate(-1);
+  const rows: any[] = [];
+  if (acc.platform === 'facebook') {
+    if (got.size >= 150) return;
+    const now = Math.floor(Date.now() / 1000);
+    for (let w = 0; w < 2; w++) {
+      const until = now - w * 89 * 86400, since = until - 89 * 86400;
+      let res: any;
+      try { res = await g(`${acc.external_id}/insights`, token, { metric: 'page_follows,page_daily_follows_unique,page_daily_unfollows_unique', period: 'day', since: String(since), until: String(until) }); }
+      catch (e) { log.warnings.push(`FB ${acc.handle}: historial de seguidores no disponible (${(e as Error).message}).`); return; }
+      const by: Record<string, any> = {};
+      for (const m of res.data || []) for (const v of m.values || []) { const d = dayOfEnd(v.end_time); (by[d] ||= {})[m.name] = num(v.value); }
+      for (const [d, v] of Object.entries(by)) if (d <= yesterday && !got.has(d)) { got.add(d); rows.push({ account_id: acc.id, date: d, followers: v.page_follows ?? null, gained: v.page_daily_follows_unique ?? null, lost: v.page_daily_unfollows_unique ?? null, profile_visits: null, website_clicks: null, account_reach: null, source: 'api', validation: 'validado' }); }
+    }
+  } else {
+    for (let i = 2; i <= 29; i++) {
+      if (late()) { log.partial = true; break; }
+      const d = ecDate(-i); if (got.has(d)) continue;
+      const since = Math.floor(new Date(`${d}T05:00:00Z`).getTime() / 1000);
+      try {
+        const fu = await g(`${acc.external_id}/insights`, token, { metric: 'follows_and_unfollows', period: 'day', metric_type: 'total_value', breakdown: 'follow_type', since: String(since), until: String(since + 86400) });
+        let gained: number | null = null, lost: number | null = null;
+        for (const r of fu.data?.[0]?.total_value?.breakdowns?.[0]?.results || []) { if (r.dimension_values?.[0] === 'FOLLOWER') gained = num(r.value); if (r.dimension_values?.[0] === 'NON_FOLLOWER') lost = num(r.value); }
+        if (gained === null && lost === null) continue;
+        rows.push({ account_id: acc.id, date: d, followers: null, gained: gained ?? 0, lost: lost ?? 0, profile_visits: null, website_clicks: null, account_reach: null, source: 'api', validation: 'validado' });
+      } catch { break; }
+    }
+  }
+  if (rows.length) { await insertIgnore(db, 'account_snapshots', rows, 'account_id,date,source'); log.backfill = (log.backfill || 0) + rows.length; }
+}
+
 /**
  * Comentarios de una publicación de Instagram: cuántos comentarios de personas hay (sin contar los de la propia cuenta)
  * y cuántos tienen al menos una respuesta de la cuenta. Es el estado actual (se reemplaza en cada corrida), no histórico.
@@ -115,6 +158,7 @@ async function syncInstagram(db: any, acc: any, token: string, today: string, wi
   await insertIgnore(db, 'account_snapshots', [{ account_id: acc.id, date: yesterday, followers: num(prof.followers_count), gained, lost, profile_visits: null, website_clicks: null, account_reach: reach, source: 'api', validation: 'validado' }], 'account_id,date,source');
 
   // Publicaciones recientes
+  await backfillFollowers(db, acc, token, log);
   const sinceTs = String(Math.floor(Date.now() / 1000) - LOOKBACK_DAYS * 86400);
   const media = await paged(`${acc.external_id}/media`, token, { fields: 'id,caption,media_type,media_product_type,permalink,timestamp,thumbnail_url,media_url', since: sinceTs, limit: '50' });
   for (const m of media) {
@@ -162,6 +206,7 @@ async function syncFacebook(db: any, acc: any, userToken: string, today: string,
   const day = await insights(acc.external_id, token, ['page_daily_follows_unique', 'page_daily_unfollows_unique', 'page_total_media_view_unique'], { period: 'day', since: yesterday, until: today });
   await insertIgnore(db, 'account_snapshots', [{ account_id: acc.id, date: yesterday, followers: num(page.followers_count), gained: num(day.page_daily_follows_unique), lost: num(day.page_daily_unfollows_unique),
     profile_visits: null, website_clicks: null, account_reach: num(day.page_total_media_view_unique), source: 'api', validation: 'validado' }], 'account_id,date,source');
+  await backfillFollowers(db, acc, token, log);
   const since = ecDate(-LOOKBACK_DAYS);
   const posts = await paged(`${acc.external_id}/posts`, token, { fields: 'id,message,created_time,permalink_url,full_picture,attachments{media_type},shares,comments.summary(true).limit(0),reactions.summary(true).limit(0)', since, limit: '50' });
   for (const m of posts) {

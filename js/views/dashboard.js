@@ -38,13 +38,15 @@ function compute(ctx) {
   const growth = (p) => accs.map((a) => ({ a, ...accountGrowth(snaps.get(a.id) || [], p) }));
   const gCur = growth(ctx.p), gPrev = growth(ctx.prev);
   const fol = (g) => { const both = g.filter((r) => isNum(r.start) && isNum(r.end)); const st = sum(both, (r) => r.start), en = sum(both, (r) => r.end);
-    return { end: sum(g, (r) => r.end), net: isNum(st) ? en - st : null, pct: isNum(st) && st > 0 ? ((en - st) / st) * 100 : null, visits: sum(g, (r) => r.profile_visits) }; };
+    // Neto: por fotos (final − inicial) cuando hay dos fotos; si no, ganados − perdidos del periodo (Instagram por día).
+    const net = sum(g, (r) => (isNum(r.start) && isNum(r.end) ? r.end - r.start : r.net));
+    return { end: sum(g, (r) => r.end), net, pct: isNum(st) && st > 0 ? ((en - st) / st) * 100 : null, visits: sum(g, (r) => r.profile_visits) }; };
   const ms = months12(ctx.p.to);
   const byMonth = ms.map((mo) => {
     const xs = filterPosts(ctx.enriched, ALL, mo).filter((x) => ids.has(x.account_id));
     const fp = {}; let tot = null;
     for (const a of accs) { const sn = snapshotAtOrBefore(snaps.get(a.id) || [], mo.to); if (sn && sn.date >= mo.from && isNum(sn.followers)) { fp[a.platform] = (fp[a.platform] ?? 0) + sn.followers; tot = (tot ?? 0) + sn.followers; } }
-    const net = sum(accs, (a) => { const g = accountGrowth(snaps.get(a.id) || [], mo); return isNum(g.start) && isNum(g.end) ? g.end - g.start : null; });
+    const net = sum(accs, (a) => { const g = accountGrowth(snaps.get(a.id) || [], mo); return isNum(g.start) && isNum(g.end) ? g.end - g.start : g.net; });
     const inMo = accs.flatMap((a) => (snaps.get(a.id) || []).filter((z) => z.date >= mo.from && z.date <= mo.to));
     const paidXs = xs.filter((x) => isNum(x.m.reach_paid) && isNum(x.m.reach));
     return { ...mo, xs, n: xs.length, reach: sum(xs, (x) => x.m.reach), views: sum(xs, (x) => x.m.views), inter: sum(xs, (x) => x.interactions), er: erOf(xs), shares: sum(xs, (x) => x.m.shares), saves: sum(xs, (x) => x.m.saves), comments: sum(xs, (x) => x.m.comments), visits: sum(inMo, (z) => z.profile_visits), reachMed: med(xs, (x) => x.m.reach), idxMed: med(xs, (x) => x.idx), paid: paidXs.length ? sum(paidXs, (x) => x.m.reach_paid) : null, organic: paidXs.length ? sum(paidXs, (x) => x.m.reach - x.m.reach_paid) : null, watch: med(xs, (x) => x.m.avg_watch_s), fp, fol: tot, net };
@@ -199,6 +201,35 @@ function impactSection(ctx, cur, prev, accs) {
     <p class="small muted dnote">"Funcionó" = alcance al menos 30 % sobre la mediana de la misma cuenta en los 180 días anteriores; "por debajo" = 30 % o más bajo. Indica asociación, no causa. Respondido = la cuenta contestó al comentario dentro de la publicación.</p>`;
 }
 
+// Seguidores: cuántos hay hoy y cuánto crecieron en el periodo, por red y por cuenta, frente al periodo anterior.
+function followersBlock(ctx, D) {
+  const s = ctx.state, snaps = snapsByAccount(s);
+  const row = (a) => { const sn = snaps.get(a.id) || []; const g = accountGrowth(sn, ctx.p), gp = accountGrowth(sn, ctx.prev);
+    const nb = (x) => (isNum(x.start) && isNum(x.end) ? x.end - x.start : x.net);
+    const today = sn.filter((z) => isNum(z.followers)).sort((x, y) => (x.date < y.date ? 1 : -1))[0];
+    const first = sn.filter((z) => isNum(z.gained) || isNum(z.followers)).map((z) => z.date).sort()[0] || null;
+    return { a, now: today?.followers ?? null, nowDate: today?.date ?? null, gained: g.gained, lost: g.lost, net: nb(g), prevNet: nb(gp), first }; };
+  const rows = D.accs.map(row);
+  if (!rows.some((r) => isNum(r.now))) return '';
+  const byP = Object.keys(PLATFORMS).map((pk) => { const rs = rows.filter((r) => r.a.platform === pk); if (!rs.length) return null;
+    return { pk, n: rs.length, now: sum(rs, (r) => r.now), gained: sum(rs, (r) => r.gained), lost: sum(rs, (r) => r.lost), net: sum(rs, (r) => r.net), prevNet: sum(rs, (r) => r.prevNet), first: rs.map((r) => r.first).filter(Boolean).sort()[0] }; }).filter(Boolean);
+  const sg = (v) => (isNum(v) ? `<span class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '+' : ''}${fmt(v, 'int')}</span>` : '<span class="muted">—</span>');
+  const cmp = (v, pv) => (isNum(v) && isNum(pv) ? (v - pv === 0 ? '<small class="muted">igual que antes</small>' : `<small class="${v - pv >= 0 ? 'up' : 'down'}">${v - pv >= 0 ? '▲' : '▼'} ${fmt(Math.abs(v - pv), 'int')} vs periodo anterior (${pv >= 0 ? '+' : ''}${fmt(pv, 'int')})</small>`) : '<small class="muted">sin dato del periodo anterior</small>');
+  const fmtD = (d) => (d ? `${+d.slice(8)} ${MES[+d.slice(5, 7) - 1]}` : '');
+  const cards = byP.map((r) => `<div class="fol-card" style="--pc:${PLAT_COLOR[r.pk]}"><div class="fol-h">${platBadge(r.pk)} <span class="small muted">${r.n} ${r.n === 1 ? 'cuenta' : 'cuentas'}</span></div>
+      <div class="fol-now"><b>${isNum(r.now) ? fmt(r.now, 'int') : '—'}</b><span>seguidores hoy</span></div>
+      <div class="fol-net"><span>Crecimiento neto del periodo</span><b>${sg(r.net)}</b>${cmp(r.net, r.prevNet)}</div>
+      <div class="fol-gl"><span>Ganados <b class="up">${isNum(r.gained) ? (r.gained ? '+' + fmt(r.gained, 'int') : '0') : '—'}</b></span><span>Perdidos <b class="down">${isNum(r.lost) ? (r.lost ? '−' + fmt(r.lost, 'int') : '0') : '—'}</b></span></div>
+      ${r.first ? `<small class="muted">Historial desde el ${fmtD(r.first)}${r.pk === 'instagram' ? ' (Meta entrega 29 días hacia atrás; desde hoy se acumula cada día)' : ''}</small>` : ''}</div>`).join('');
+  const table = `<details class="dmore" open><summary><b>Por cuenta</b></summary><div class="table-wrap"><table class="dtable"><thead><tr><th>Cuenta</th><th class="r">Seguidores hoy</th><th class="r">Ganados</th><th class="r">Perdidos</th><th class="r">Neto del periodo</th><th class="r">Neto periodo anterior</th></tr></thead><tbody>
+    ${rows.sort((x, y) => (y.now ?? -1) - (x.now ?? -1)).map((r) => `<tr data-dacc="${esc(r.a.id)}" role="button" tabindex="0"><td>${platBadge(r.a.platform)} <b>${esc(r.a.handle)}</b></td><td class="r">${isNum(r.now) ? fmt(r.now, 'int') : '—'}</td><td class="r up">${isNum(r.gained) ? (r.gained ? '+' + fmt(r.gained, 'int') : '0') : '—'}</td><td class="r down">${isNum(r.lost) ? (r.lost ? '−' + fmt(r.lost, 'int') : '0') : '—'}</td><td class="r"><b>${sg(r.net)}</b></td><td class="r">${sg(r.prevNet)}</td></tr>`).join('')}
+  </tbody></table></div></details>`;
+  const hasDaily = D.accs.some((a) => (snaps.get(a.id) || []).some((z) => z.date >= ctx.p.from && z.date <= ctx.p.to && (isNum(z.gained) || isNum(z.lost))));
+  return `<div class="card dcard fol"><h3>Seguidores: cuántos hay y cuánto crecieron</h3><div class="fol-grid">${cards}</div>
+    ${hasDaily ? `<h4 class="fol-sub">Ganados y perdidos por día</h4>${cv('dFolDay', 'sm')}` : ''}${table}
+    <p class="small muted dnote">Neto = seguidores al final − al inicio del periodo cuando hay ambas fotos; si no, ganados − perdidos. El periodo anterior tiene la misma duración. Un periodo sin historial muestra "—", no cero.</p></div>`;
+}
+
 function split(a, b, la, lb, ca, cb) {
   if (!isNum(a) || !isNum(b) || a + b <= 0) return '<p class="na-txt">No disponible</p>';
   const pa = (a / (a + b)) * 100;
@@ -237,7 +268,7 @@ export const dashboardView = {
 
     // Tabla de cuentas (para bajar de nivel)
     const accRows = D.accs.map((a) => { const xs = cur.filter((x) => x.account_id === a.id); const g = D.gCur.find((r) => r.a.id === a.id);
-      return { a, end: g?.end ?? null, net: isNum(g?.start) && isNum(g?.end) ? g.end - g.start : null, pct: isNum(g?.start) && g.start > 0 && isNum(g?.end) ? ((g.end - g.start) / g.start) * 100 : null, n: xs.length, reach: sum(xs, (x) => x.m.reach), er: erOf(xs), idx: med(xs, (x) => x.idx) }; })
+      return { a, end: g?.end ?? null, net: isNum(g?.start) && isNum(g?.end) ? g.end - g.start : (g?.net ?? null), pct: isNum(g?.start) && g.start > 0 && isNum(g?.end) ? ((g.end - g.start) / g.start) * 100 : null, n: xs.length, reach: sum(xs, (x) => x.m.reach), er: erOf(xs), idx: med(xs, (x) => x.idx) }; })
       .sort((x, y) => (y.end ?? -1) - (x.end ?? -1));
     const accTable = acc ? '' : matrix(ctx, D, accRows) + `<details class="card dcard dmore"><summary><b>Tabla por cuenta</b> <span class="small muted">· ${accRows.length} cuentas</span></summary><div class="table-wrap"><table class="dtable"><thead><tr><th>Cuenta</th><th class="r">Seguidores</th><th class="r">Neto</th><th class="r">Crec.</th><th class="r">Publ.</th><th class="r">Alcance</th><th class="r">Engagement</th></tr></thead><tbody>
       ${accRows.map((r) => `<tr data-dacc="${esc(r.a.id)}" role="button" tabindex="0"><td>${platBadge(r.a.platform)} <b>${esc(r.a.handle)}</b><div class="small muted">${esc(unitShort(s, r.a))}</div></td><td class="r">${isNum(r.end) ? fmt(r.end, 'int') : '—'}</td><td class="r ${isNum(r.net) ? (r.net >= 0 ? 'up' : 'down') : ''}">${isNum(r.net) ? (r.net >= 0 ? '+' : '') + fmt(r.net, 'int') : '—'}</td><td class="r">${isNum(r.pct) ? fmt(r.pct, 'pct') : '—'}</td><td class="r">${r.n}</td><td class="r">${isNum(r.reach) ? fmt(r.reach, 'int') : '—'}</td><td class="r">${isNum(r.er) ? fmt(r.er, 'pct2') : '—'}</td></tr>`).join('')}
@@ -274,7 +305,7 @@ export const dashboardView = {
 
       <div class="dkpis k7">${tile('Seguidores', fc.end, fp.end, 'int', sp('fol'))}${tile('Crecimiento neto', fc.net, fp.net, 'int', sp('net'), '#2F7D5B')}${tile('Alcance', c.reach, p.reach, 'int', sp('reach'))}${tile('Reproducciones', c.views, p.views, 'int', sp('views'), '#8E5BB5')}${tile('Interacciones', c.inter, p.inter, 'int', sp('inter'), '#E8561E')}${tile('Engagement', c.er, p.er, 'pct2', sp('er'), '#E8561E')}${tile('Publicaciones', c.n, p.n, 'int', sp('n'), '#5B8DD6')}</div>
 
-      <section class="dsec" id="dImp"><h2><i>1</i>Impacto por red</h2>${impactSection(ctx, cur, prev, D.accs)}</section>
+      <section class="dsec" id="dImp"><h2><i>1</i>Impacto por red</h2>${followersBlock(ctx, D)}${impactSection(ctx, cur, prev, D.accs)}</section>
 
       <section class="dsec" id="dPub"><h2><i>2</i>Publicaciones</h2>${postsSection(ctx, cur)}</section>
 
@@ -342,6 +373,10 @@ export const dashboardView = {
     const D = compute(ctx); const { cur, ms } = D; const lbl = ms.map((m) => m.label); const q = (id) => el.querySelector('#' + id);
     const plats = Object.keys(PLATFORMS).filter((pk) => ms.some((m) => isNum(m.fp[pk])));
     if (q('dFol')) lineChart(q('dFol'), lbl, plats.map((pk) => ({ label: PLATFORMS[pk], data: ms.map((m) => m.fp[pk] ?? null), color: PLAT_COLOR[pk] })), { area: true, stacked: true });
+    if (q('dFolDay')) { const snaps = snapsByAccount(ctx.state); const days = []; for (let d = ctx.p.from; d <= ctx.p.to; d = new Date(Date.parse(d + 'T12:00:00') + 864e5).toISOString().slice(0, 10)) days.push(d);
+      const tot = (k) => days.map((d) => { let v = null; for (const a of D.accs) { const z = (snaps.get(a.id) || []).find((x) => x.date === d); if (z && isNum(z[k])) v = (v ?? 0) + z[k]; } return v; });
+      const gd = tot('gained'), ld = tot('lost');
+      barChart(q('dFolDay'), days.map((d) => `${+d.slice(8)} ${MES[+d.slice(5, 7) - 1]}`), [{ label: 'Ganados', data: gd, color: '#2F7D5B' }, { label: 'Perdidos', data: ld.map((v) => (isNum(v) ? -v : null)), color: '#C2412D' }], { stacked: true }); }
     if (q('dNet')) barChart(q('dNet'), lbl, [{ label: 'Ganados netos', data: ms.map((m) => m.net), color: ms.map((m) => (isNum(m.net) && m.net < 0 ? '#C2412D' : '#2F7D5B')) }]);
     if (q('dEr')) lineChart(q('dEr'), lbl, [{ label: 'Engagement (%)', data: ms.map((m) => m.er), color: '#E8561E', kind: 'pct2', yAxisID: 'y' }, { label: 'Interacciones', data: ms.map((m) => m.inter), color: '#0F4495', kind: 'int', yAxisID: 'y2' }], { kind: 'pct', y2: 'int' });
     if (q('dMix')) { const parts = [['Me gusta', 'likes', '#0F4495'], ['Comentarios', 'comments', '#5B8DD6'], ['Compartidos', 'shares', '#E8561E'], ['Guardados', 'saves', '#2F7D5B']].map(([l, k2, col]) => [l, sum(cur, (x) => x.m[k2]), col]).filter((r) => isNum(r[1]) && r[1] > 0);
