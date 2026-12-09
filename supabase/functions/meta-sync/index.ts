@@ -32,6 +32,8 @@ const IG_METRICS: Record<string, string[]> = {
 // Facebook (métricas vigentes tras la depuración de nov. 2025; verificar en el changelog de Meta)
 const FB_POST_METRICS = ['post_total_media_view_unique', 'post_media_view', 'post_clicks'];
 
+// Recorta por caracteres completos (no parte emojis) y quita caracteres que Postgres rechaza en JSON.
+const cut = (s?: string) => Array.from((s || '').split('\n')[0]).slice(0, 120).join('').replace(/\u0000/g, '').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
 async function g(path: string, token: string, params: Record<string, string> = {}) {
   const u = new URL(`${G}/${path}`);
   for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
@@ -70,7 +72,7 @@ async function syncIgStories(db: any, acc: any, token: string, today: string, lo
   for (const m of stories) {
     const { date: published, time: publishedTime } = ecDateTime(m.timestamp);
     await insertIgnore(db, 'posts', [{ id: `ig_${m.id}`, external_id: m.id, url: m.permalink || null, platform: 'instagram', account_id: acc.id, creator_id: null, unit_id: acc.unit_id,
-      published_at: published, published_time: publishedTime, title: (m.caption || '').split('\n')[0].slice(0, 120) || 'Historia', format: 'historia', thumbnail_url: m.thumbnail_url || null, source: 'api', dedupe_key: `instagram|${m.id}` }], 'dedupe_key');
+      published_at: published, published_time: publishedTime, title: cut(m.caption) || 'Historia', format: 'historia', thumbnail_url: m.thumbnail_url || null, source: 'api', dedupe_key: `instagram|${m.id}` }], 'dedupe_key');
     await persistThumb(db, `instagram|${m.id}`, m.thumbnail_url || m.media_url);
     const ins = await insights(m.id, token, IG_METRICS.STORY);
     const { data: p } = await db.from('posts').select('id').eq('dedupe_key', `instagram|${m.id}`).single();
@@ -167,7 +169,7 @@ async function syncInstagram(db: any, acc: any, token: string, today: string, wi
     const postId = `ig_${m.id}`;
     // El creador no viene de la API: se asigna después en la ficha de la publicación.
     await insertIgnore(db, 'posts', [{ id: postId, external_id: m.id, url: m.permalink, platform: 'instagram', account_id: acc.id, creator_id: null, unit_id: acc.unit_id,
-      published_at: published, published_time: publishedTime, title: (m.caption || '').split('\n')[0].slice(0, 120) || '(sin texto)', format: formatOf(m.media_type, m.media_product_type), thumbnail_url: m.thumbnail_url || (m.media_type === 'IMAGE' || m.media_type === 'CAROUSEL_ALBUM' ? m.media_url : null) || null, source: 'api', dedupe_key: `instagram|${m.id}` }], 'dedupe_key');
+      published_at: published, published_time: publishedTime, title: cut(m.caption) || '(sin texto)', format: formatOf(m.media_type, m.media_product_type), thumbnail_url: m.thumbnail_url || (m.media_type === 'IMAGE' || m.media_type === 'CAROUSEL_ALBUM' ? m.media_url : null) || null, source: 'api', dedupe_key: `instagram|${m.id}` }], 'dedupe_key');
     await persistThumb(db, `instagram|${m.id}`, m.thumbnail_url || m.media_url);
     const kind = m.media_product_type === 'REELS' ? 'REELS' : 'FEED';
     const ins = await insights(m.id, token, IG_METRICS[kind]);
@@ -213,7 +215,7 @@ async function syncFacebook(db: any, acc: any, userToken: string, today: string,
     if (late()) { log.partial = true; break; }
     const mt = m.attachments?.data?.[0]?.media_type || '';
     await insertIgnore(db, 'posts', [{ id: `fb_${m.id}`, external_id: m.id, url: m.permalink_url, platform: 'facebook', account_id: acc.id, creator_id: null, unit_id: acc.unit_id,
-      published_at: ecDateTime(m.created_time).date, published_time: ecDateTime(m.created_time).time, title: (m.message || '').split('\n')[0].slice(0, 120) || '(sin texto)', format: /video/i.test(mt) ? 'video' : /album/i.test(mt) ? 'carrusel' : 'imagen', thumbnail_url: m.full_picture || null, source: 'api', dedupe_key: `facebook|${m.id}` }], 'dedupe_key');
+      published_at: ecDateTime(m.created_time).date, published_time: ecDateTime(m.created_time).time, title: cut(m.message) || '(sin texto)', format: /video/i.test(mt) ? 'video' : /album/i.test(mt) ? 'carrusel' : 'imagen', thumbnail_url: m.full_picture || null, source: 'api', dedupe_key: `facebook|${m.id}` }], 'dedupe_key');
     await persistThumb(db, `facebook|${m.id}`, m.full_picture);
     const ins = await insights(m.id, token, FB_POST_METRICS, { period: 'lifetime' });
     const { data: p } = await db.from('posts').select('id').eq('dedupe_key', `facebook|${m.id}`).single();
