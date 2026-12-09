@@ -7,7 +7,7 @@
 import { CONFIG } from '../config.js';
 
 export const COLLECTIONS = ['units', 'creators', 'creator_assignments', 'accounts', 'posts', 'post_metrics',
-  'account_snapshots', 'audiences', 'campaigns', 'imports', 'sync_runs', 'post_comment_stats', 'comment_handling'];
+  'account_snapshots', 'audiences', 'campaigns', 'imports', 'sync_runs', 'post_comment_stats', 'comment_handling', 'content_plan', 'creator_accounts'];
 const TABLE = { accounts: 'social_accounts' }; // nombre de tabla en Supabase
 const tableOf = (c) => TABLE[c] || c;
 
@@ -53,7 +53,7 @@ class SupabaseAdapter {
       // paginación explícita: Supabase limita a 1000 filas por consulta
       for (;;) {
         const { data, error } = await this.sb.from(tableOf(c)).select('*').range(from, from + size - 1);
-        if (error) { if (['sync_runs', 'post_comment_stats', 'comment_handling'].includes(c)) break; throw new Error(`${c}: ${error.message}`); }
+        if (error) { if (['sync_runs', 'post_comment_stats', 'comment_handling', 'content_plan', 'creator_accounts'].includes(c)) break; throw new Error(`${c}: ${error.message}`); }
         rows.push(...data); if (data.length < size) break; from += size;
       }
       out[c] = rows;
@@ -102,6 +102,23 @@ export const store = {
     if (this.adapter.kind === 'supabase') await this.adapter.insert(c, rows.map(stripLocal));
     this.state[c] = this.state[c].concat(rows);
     if (this.adapter.kind === 'local') await this.adapter.save(c, this.state[c]);
+    this.emit();
+  },
+  /** Planificación: crea o actualiza una pieza (es un plan de trabajo, se puede editar). */
+  async savePlan(row) {
+    const now = new Date().toISOString();
+    const exists = row.id && (this.state.content_plan || []).some((r) => r.id === row.id);
+    if (exists) { const { id, ...patch } = row; await this.update('content_plan', id, { ...patch, updated_at: now }); return id; }
+    const full = { ...row, id: row.id || crypto.randomUUID(), created_by_name: this.user.name || null, created_at: now, updated_at: now };
+    if (this.adapter.kind === 'supabase') { const { created_at, ...ins } = full; const { error } = await this.supabase.from('content_plan').insert(ins); if (error) throw new Error(error.message); }
+    this.state.content_plan = (this.state.content_plan || []).concat(full);
+    if (this.adapter.kind === 'local') await this.adapter.save('content_plan', this.state.content_plan);
+    this.emit(); return full.id;
+  },
+  async deletePlan(id) {
+    if (this.adapter.kind === 'supabase') { const { error } = await this.supabase.from('content_plan').delete().eq('id', id); if (error) throw new Error(error.message); }
+    this.state.content_plan = (this.state.content_plan || []).filter((r) => r.id !== id);
+    if (this.adapter.kind === 'local') await this.adapter.save('content_plan', this.state.content_plan);
     this.emit();
   },
   /** Bitácora de gestión de comentarios: solo agrega registros ('gestionado' o 'reabierto'); nunca borra. */

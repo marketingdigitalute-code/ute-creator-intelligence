@@ -33,9 +33,16 @@ export function alertBanner(ctx) {
 const TABS = [['pendiente', 'Pendientes'], ['gestionado', 'Gestionados a mano'], ['respondido', 'Respondidos']];
 
 /** Lista completa en una ventana, con pestañas por estado. */
+const F = { unit: '', cr: '' }; // filtros recordados mientras la sesión esté abierta
 export function openAlerts(ctx, tab = 'pendiente') {
-  const accOf = (id) => ctx.state.accounts.find((a) => a.id === id);
-  const lists = Object.fromEntries(TABS.map(([k]) => [k, withStatus(ctx, k)]));
+  const s = ctx.state, isStaff = store.user.role !== 'creador';
+  const accOf = (id) => s.accounts.find((a) => a.id === id);
+  const crAccs = (cr) => new Set((s.creator_accounts || []).filter((x) => x.creator_id === cr).map((x) => x.account_id));
+  const pass = (x) => (!F.unit || accOf(x.account_id)?.unit_id === F.unit || x.unit_id === F.unit) && (!F.cr || x.creator_id === F.cr || crAccs(F.cr).has(x.account_id));
+  const lists = Object.fromEntries(TABS.map(([k]) => [k, withStatus(ctx, k).filter(pass)]));
+  const unitsWith = s.units.filter((u) => s.accounts.some((a) => a.unit_id === u.id) && (ctx.enriched || []).some((x) => x.cm && accOf(x.account_id)?.unit_id === u.id));
+  const crs = isStaff ? s.creators.filter((c) => (s.creator_accounts || []).some((x) => x.creator_id === c.id)) : [];
+  const uName = (u) => u.name.replace(' (DEMO)', '').replace('Institucional UTE', 'UTE oficial');
   const list = lists[tab];
   const row = (x) => { const a = accOf(x.account_id), h = x.cm.handling;
     const right = tab === 'respondido' ? `<span class="up">${x.cm.answered}</span><small>de ${x.cm.comments_top} respondidos</small>`
@@ -48,11 +55,16 @@ export function openAlerts(ctx, tab = 'pendiente') {
       <div class="rank-val">${right}<span class="al-acts">${x.url && /^https?:\/\//.test(x.url) ? `<a class="al-go" href="${esc(x.url)}" target="_blank" rel="noopener" data-ext>${tab === 'respondido' ? 'Ver' : 'Responder'} ↗</a>` : ''}${act}</span></div></div>`; };
   const t = totals(lists.pendiente);
   const m = modal(`<div class="modal-head"><h2>Comentarios</h2><button class="btn ghost" data-close aria-label="Cerrar">${ICONS.x}</button></div>
+    <div class="row al-filt"><select class="input sm" id="alUnit" aria-label="Facultad"><option value="">${isStaff ? 'Todas las facultades' : 'Todas mis facultades'}</option>${unitsWith.map((u) => `<option value="${esc(u.id)}" ${F.unit === u.id ? 'selected' : ''}>${esc(uName(u))}</option>`).join('')}</select>
+      ${crs.length ? `<select class="input sm" id="alCr" aria-label="Creador"><option value="">Todos los creadores</option>${crs.map((c) => `<option value="${esc(c.id)}" ${F.cr === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>` : ''}</div>
     <div class="seg al-tabs">${TABS.map(([k, l]) => `<button class="${k === tab ? 'on' : ''}" data-altab="${k}">${l} <b>${lists[k].length}</b></button>`).join('')}</div>
     <p class="muted small">${tab === 'pendiente' ? (t.posts ? `${t.comments} comentarios de personas sin respuesta de la cuenta, en ${t.posts} publicaciones. Responda en la red o, si no requiere respuesta (spam, se atendió por mensaje directo, etc.), márquelo como gestionado. Si luego llega un comentario nuevo, vuelve a pendientes.` : 'No hay comentarios pendientes.')
       : tab === 'gestionado' ? 'Publicaciones que alguien marcó como gestionadas y no recibieron comentarios nuevos después.' : 'Publicaciones donde la cuenta respondió todos los comentarios dentro del hilo.'}
       Se revisa en cada sincronización (cada hora).</p>
     <div class="dposts">${list.map(row).join('') || '<p class="muted small">Nada en esta lista.</p>'}</div>`, { wide: true });
+  const refilter = () => { m.close(); openAlerts(ctx.fresh ? ctx.fresh() : ctx, tab); };
+  m.el.querySelector('#alUnit')?.addEventListener('change', (e) => { F.unit = e.target.value; refilter(); });
+  m.el.querySelector('#alCr')?.addEventListener('change', (e) => { F.cr = e.target.value; refilter(); });
   m.el.addEventListener('click', async (e) => {
     const tb = e.target.closest('[data-altab]'); if (tb) { e.stopPropagation(); m.close(); openAlerts(ctx.fresh ? ctx.fresh() : ctx, tb.dataset.altab); return; }
     const hb = e.target.closest('[data-handle],[data-reopen]'); if (!hb) return;
