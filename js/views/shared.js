@@ -80,7 +80,11 @@ export function openPost(id, ctx) {
   const VIDEO_ONLY = new Set(['avg_watch_s', 'completion_rate', 'total_watch_s', 'views']);
   const have = IMPACT.filter(([k]) => isNum(x.m[k])), missing = IMPACT.filter(([k]) => !isNum(x.m[k]) && (isVideo || x.format === 'historia' || !VIDEO_ONLY.has(k)));
   const k = (key, v, kind) => `<div><span>${esc(GLOSSARY[key]?.name || key)} ${info(key)}</span><b class="${isNum(v) ? '' : 'na'}">${isNum(v) ? fmt(v, kind) : NA}</b></div>`;
+  const okImg = x.thumbnail_url && /^(https:\/\/|data:image\/)/.test(x.thumbnail_url);
+  const art = !okImg ? '' : `<div class="pm-art">${okImg ? `<button class="pm-artbtn" type="button" data-zoom="${esc(x.thumbnail_url)}" title="Ver el arte en grande"><img src="${esc(x.thumbnail_url)}" alt="Arte de la publicación" referrerpolicy="no-referrer">${isVideo ? '<span class="pm-play">▶</span>' : ''}<em>Ver en grande</em></button>` : ''}
+    ${okImg && isVideo ? '<div class="pm-artcta"><small class="muted">Es un video: aquí se ve su portada. Para reproducirlo use "Abrir publicación".</small></div>' : ''}</div>`;
   const m = modal(`<div class="modal-head"><div style="display:flex;gap:14px;align-items:center">${thumb(x)}<div><h2>${esc(x.title)}</h2><div class="rank-sub" style="margin-top:4px">${platBadge(x.platform)} ${sourceBadge(x.source)} <span>${esc(acc?.handle || '')}</span> <span>· ${fmtDate(x.published_at)}${x.published_time ? ` · ${x.published_time} h` : ''}</span> ${perfPill(x)}</div></div></div><div class="row">${openLink(x, 'Abrir publicación')}<button class="btn ghost" data-close aria-label="Cerrar">${ICONS.x}</button></div></div>
+    ${art}
     ${impactExplain(x, acc?.handle)}
     <div class="pm-grid">${have.map(([k, l, kind]) => big(l, x.m[k], base?.[k + '_med'], kind, k)).join('')}</div>
     ${missing.length ? `<p class="small muted" style="margin:-4px 0 10px">Sin dato para esta publicación: ${missing.map(([, l]) => l.toLowerCase()).join(', ')}.</p>` : ''}
@@ -209,3 +213,16 @@ export function bindTabs(el, name, onChange) {
 }
 export function legendHtml(items) { return `<div class="legend">${items.map(([l, c]) => `<span><i class="dot" style="background:${c}"></i>${esc(l)}</span>`).join('')}</div>`; }
 export { PLAT_COLOR, PLATFORMS, fmtCompact };
+
+// Visor del arte a pantalla completa (clic en cualquier [data-zoom]).
+if (!globalThis.__zoomBound) {
+  globalThis.__zoomBound = true;
+  document.addEventListener('click', (e) => {
+    const z = e.target.closest('[data-zoom]'); if (!z) return; e.preventDefault(); e.stopPropagation();
+    const d = document.createElement('div'); d.className = 'lightbox'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-label', 'Arte en grande');
+    d.innerHTML = `<img src="${esc(z.dataset.zoom)}" alt="" referrerpolicy="no-referrer"><button class="btn" aria-label="Cerrar">✕ Cerrar</button>`;
+    const close = () => { d.remove(); document.removeEventListener('keydown', onKey, true); };
+    const onKey = (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); close(); } };
+    d.addEventListener('click', close); document.addEventListener('keydown', onKey, true); document.body.appendChild(d);
+  }, true);
+}
