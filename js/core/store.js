@@ -1,0 +1,176 @@
+// =====================================================================
+// Capa de datos. Dos adaptadores con la misma interfaz:
+//   * LocalAdapter  -> IndexedDB del navegador (funciona sin servidor).
+//   * SupabaseAdapter -> PostgreSQL en Supabase (cuando config.js tiene URL y anon key).
+// Ninguna operación de importación sobrescribe filas: solo inserta.
+// =====================================================================
+import { CONFIG } from '../config.js';
+
+export const COLLECTIONS = ['units', 'creators', 'creator_assignments', 'accounts', 'posts', 'post_metrics',
+  'account_snapshots', 'audiences', 'campaigns', 'imports', 'sync_runs'];
+const TABLE = { accounts: 'social_accounts' }; // nombre de tabla en Supabase
+const tableOf = (c) => TABLE[c] || c;
+
+// ---------------- IndexedDB mínimo ----------------
+const DB_NAME = 'ute-creator-intelligence', DB_VER = 1;
+function idb() {
+  return new Promise((res, rej) => {
+    if (!('indexedDB' in globalThis)) return rej(new Error('IndexedDB no disponible'));
+    const r = indexedDB.open(DB_NAME, DB_VER);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function kvGet(key) {
+  const db = await idb();
+  return new Promise((res, rej) => { const t = db.transaction('kv').objectStore('kv').get(key); t.onsuccess = () => res(t.result); t.onerror = () => rej(t.error); });
+}
+async function kvSet(key, val) {
+  const db = await idb();
+  return new Promise((res, rej) => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(val, key); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); });
+}
+
+class LocalAdapter {
+  constructor() { this.kind = 'local'; this.memoryOnly = false; }
+  async loadAll() {
+    const out = {};
+    try { for (const c of COLLECTIONS) out[c] = (await kvGet(c)) || []; }
+    catch (e) { this.memoryOnly = true; for (const c of COLLECTIONS) out[c] = []; }
+    return out;
+  }
+  async save(c, rows) { if (!this.memoryOnly) { try { await kvSet(c, rows); } catch { this.memoryOnly = true; } } }
+  async getMeta(k) { try { return await kvGet('meta:' + k); } catch { return null; } }
+  async setMeta(k, v) { try { await kvSet('meta:' + k, v); } catch { /* sin persistencia */ } }
+}
+
+class SupabaseAdapter {
+  constructor(client) { this.kind = 'supabase'; this.sb = client; }
+  async loadAll() {
+    const out = {};
+    for (const c of COLLECTIONS) {
+      const rows = []; let from = 0; const size = 1000;
+      // paginación explícita: Supabase limita a 1000 filas por consulta
+      for (;;) {
+        const { data, error } = await this.sb.from(tableOf(c)).select('*').range(from, from + size - 1);
+        if (error) { if (c === 'sync_runs') break; throw new Error(`${c}: ${error.message}`); }
+        rows.push(...data); if (data.length < size) break; from += size;
+      }
+      out[c] = rows;
+    }
+    return out;
+  }
+  async insert(c, rows) {
+    for (let i = 0; i < rows.length; i += 500) {
+      const { error } = await this.sb.from(tableOf(c)).insert(rows.slice(i, i + 500));
+      if (error) throw new Error(`${c}: ${error.message}`);
+    }
+  }
+  async update(c, id, patch) { const { error } = await this.sb.from(tableOf(c)).update(patch).eq('id', id); if (error) throw error; }
+  async removeWhere(c, col, val) { const { error } = await this.sb.from(tableOf(c)).delete().eq(col, val); if (error) throw error; }
+  async getMeta(k) { try { return JSON.parse(localStorage.getItem('uteci:' + k)); } catch { return null; } }
+  async setMeta(k, v) { try { localStorage.setItem('uteci:' + k, JSON.stringify(v)); } catch { /* */ } }
+}
+
+// ---------------- Store ----------------
+const listeners = new Set();
+export const store = {
+  state: Object.fromEntries(COLLECTIONS.map((c) => [c, []])),
+  adapter: null,
+  user: { name: 'Usuario local', role: 'admin', email: null },
+  supabase: null,
+  onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+  emit() { for (const fn of listeners) fn(); },
+
+  async init() {
+    if (CONFIG.supabaseUrl && CONFIG.supabaseAnonKey && globalThis.supabase?.createClient) {
+      this.supabase = globalThis.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseAnonKey);
+      this.adapter = new SupabaseAdapter(this.supabase);
+    } else {
+      this.adapter = new LocalAdapter();
+      const u = await this.adapter.getMeta('local_user'); if (u) this.user = u;
+    }
+    return this.adapter.kind;
+  },
+  async load() { this.state = await this.adapter.loadAll(); this.emit(); },
+  get mode() { return this.adapter?.kind; },
+  get persistent() { return this.adapter?.kind === 'supabase' || !this.adapter?.memoryOnly; },
+  isAdmin() { return this.user.role === 'admin'; },
+
+  async insert(c, rows) {
+    if (!rows.length) return;
+    if (this.adapter.kind === 'supabase') await this.adapter.insert(c, rows.map(stripLocal));
+    this.state[c] = this.state[c].concat(rows);
+    if (this.adapter.kind === 'local') await this.adapter.save(c, this.state[c]);
+    this.emit();
+  },
+  /** Asigna creador y etapa del embudo a una publicación (cualquier miembro). En Supabase usa la función classify_post, que deja registro. */
+  async classifyPost(id, creator_id, funnel_stage) {
+    if (this.adapter.kind === 'supabase') {
+      const { error } = await this.supabase.rpc('classify_post', { p_post_id: id, p_creator_id: creator_id, p_funnel_stage: funnel_stage });
+      if (error) throw error;
+      this.state.posts = this.state.posts.map((r) => (r.id === id ? { ...r, creator_id, funnel_stage } : r));
+      this.emit();
+      return;
+    }
+    await this.update('posts', id, { creator_id, funnel_stage });
+  },
+  async update(c, id, patch) {
+    if (this.adapter.kind === 'supabase') await this.adapter.update(c, id, patch);
+    this.state[c] = this.state[c].map((r) => (r.id === id ? { ...r, ...patch } : r));
+    if (this.adapter.kind === 'local') await this.adapter.save(c, this.state[c]);
+    this.emit();
+  },
+  /** Borrado restringido a administradores (solo usado para quitar datos DEMO o revertir una importación). */
+  async removeWhere(c, col, val) {
+    if (!this.isAdmin()) throw new Error('Solo un administrador puede eliminar datos.');
+    if (this.adapter.kind === 'supabase') await this.adapter.removeWhere(c, col, val);
+    this.state[c] = this.state[c].filter((r) => r[col] !== val);
+    if (this.adapter.kind === 'local') await this.adapter.save(c, this.state[c]);
+    this.emit();
+  },
+  async clearDemo() {
+    const order = ['post_metrics', 'audiences', 'account_snapshots', 'posts', 'campaigns', 'creator_assignments', 'accounts', 'creators', 'units', 'imports'];
+    for (const c of order) await this.removeWhere(c, 'source', 'demo');
+  },
+  hasDemo() { return this.state.posts.some((p) => p.source === 'demo') || this.state.account_snapshots.some((s) => s.source === 'demo'); },
+  async setLocalUser(u) { this.user = u; await this.adapter.setMeta('local_user', u); this.emit(); },
+  getMeta(k) { return this.adapter.getMeta(k); },
+  setMeta(k, v) { return this.adapter.setMeta(k, v); },
+
+  /** Fecha del dato más reciente (se usa como "hoy" analítico). */
+  /** Fecha de la publicación más reciente (referencia de los periodos para directivos). */
+  lastPostDate() { let d = null; for (const p of this.state.posts) if (!d || p.published_at > d) d = p.published_at; return d; },
+  lastDataDate() {
+    let d = null;
+    for (const s of this.state.account_snapshots) if (!d || s.date > d) d = s.date;
+    for (const m of this.state.post_metrics) if (!d || m.captured_at > d) d = m.captured_at;
+    return d;
+  },
+  lastUpdate() {
+    let d = null;
+    for (const i of this.state.imports) if (!d || i.created_at > d) d = i.created_at;
+    for (const r of this.state.sync_runs) if (r.finished_at && (!d || r.finished_at > d)) d = r.finished_at;
+    return d;
+  },
+};
+
+// Campos de uso interno que no existen como columnas en Supabase.
+function stripLocal(r) { const { _tmp, ...rest } = r; return rest; }
+
+// ---------------- Autenticación (solo modo Supabase) ----------------
+export async function signIn(email, password) {
+  const { error } = await store.supabase.auth.signInWithPassword({ email, password });
+  if (error) throw new Error(error.message === 'Invalid login credentials' ? 'Correo o contraseña incorrectos.' : error.message);
+  return loadProfile();
+}
+export async function loadProfile() {
+  const { data: { session } } = await store.supabase.auth.getSession();
+  if (!session) return null;
+  const { data } = await store.supabase.from('profiles').select('*').eq('id', session.user.id).single();
+  store.user = { id: session.user.id, email: session.user.email, name: data?.full_name || session.user.email, role: data?.role || 'analista' };
+  return store.user;
+}
+export async function signOut() { await store.supabase.auth.signOut(); location.reload(); }
+
+export const uid = (p = 'id') => `${p}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;

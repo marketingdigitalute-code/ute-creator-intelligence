@@ -1,0 +1,387 @@
+-- =====================================================================
+-- UTE CREATOR INTELLIGENCE · Esquema PostgreSQL para Supabase
+-- Ejecutar en: Supabase > SQL Editor (una sola vez, en orden).
+-- Principios:
+--   * NULL = dato no disponible. 0 = valor cero real. Nunca se rellena con 0.
+--   * Ninguna importación sobrescribe datos: cada carga crea filas nuevas
+--     ligadas a su registro en `imports`; los duplicados se detectan por
+--     claves naturales (dedupe_key) y se omiten, no se reemplazan.
+--   * Las métricas de publicaciones se guardan como capturas (snapshots)
+--     con fecha de captura: el valor vigente es la última captura.
+--   * Los seguidores se guardan como valor acumulado en una fecha de corte,
+--     con ganados/perdidos del intervalo terminado en esa fecha.
+--   * Los tokens de Meta/TikTok viven solo en `integration_credentials`,
+--     sin política de lectura para usuarios: solo las Edge Functions
+--     (service_role) los leen.
+-- =====================================================================
+
+-- gen_random_uuid() es nativo desde PostgreSQL 13 (no requiere extensiones).
+
+-- ---------- Tipos ----------
+do $$ begin
+  create type platform_t as enum ('instagram','facebook','tiktok');
+exception when duplicate_object then null; end $$;
+do $$ begin
+  create type source_t as enum ('demo','import','api','manual');
+exception when duplicate_object then null; end $$;
+do $$ begin
+  create type validation_t as enum ('pendiente','validado','con_advertencias','rechazado');
+exception when duplicate_object then null; end $$;
+do $$ begin
+  create type role_t as enum ('admin','analista');
+exception when duplicate_object then null; end $$;
+
+-- ---------- Usuarios y roles ----------
+create table if not exists profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  full_name text,
+  role role_t not null default 'analista',
+  created_at timestamptz not null default now()
+);
+
+create or replace function public.is_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists(select 1 from profiles where id = auth.uid() and role = 'admin');
+$$;
+
+create or replace function public.is_member() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists(select 1 from profiles where id = auth.uid());
+$$;
+
+-- Crea el perfil (rol analista) al registrarse un usuario.
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into profiles(id, full_name) values (new.id, coalesce(new.raw_user_meta_data->>'full_name', new.email))
+  on conflict do nothing;
+  return new;
+end $$;
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- ---------- Estructura institucional (editable) ----------
+create table if not exists units (
+  id text primary key,
+  name text not null,
+  type text not null check (type in ('institucional','facultad','posgrado','educacion_continua','otra')),
+  parent_id text references units(id),
+  color text,
+  active boolean not null default true,
+  source source_t not null default 'manual',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists creators (
+  id text primary key,
+  name text not null,
+  photo_url text,
+  handles jsonb not null default '{}'::jsonb,   -- {"instagram":"@x","tiktok":"@y"}
+  links jsonb not null default '{}'::jsonb,
+  active boolean not null default true,
+  source source_t not null default 'manual',
+  created_at timestamptz not null default now()
+);
+
+-- Asignación histórica creador ↔ unidad. Reasignar = cerrar (end_date) y abrir otra.
+create table if not exists creator_assignments (
+  id text primary key default gen_random_uuid()::text,
+  creator_id text not null references creators(id),
+  unit_id text not null references units(id),
+  start_date date not null,
+  end_date date,
+  source source_t not null default 'manual',
+  created_at timestamptz not null default now()
+);
+
+-- Cuentas sociales: institucionales o personales de creadores.
+create table if not exists social_accounts (
+  id text primary key,
+  platform platform_t not null,
+  handle text not null,
+  owner_type text not null check (owner_type in ('institucional','creador')),
+  unit_id text references units(id),
+  creator_id text references creators(id),
+  external_id text,                 -- ig_user_id / page_id / tiktok open_id
+  api_enabled boolean not null default false,
+  source source_t not null default 'manual',
+  unique(platform, handle)
+);
+
+-- ---------- Fuentes e importaciones ----------
+create table if not exists data_sources (
+  id text primary key,              -- 'import_xlsx','import_csv','meta_graph','tiktok_business','demo'
+  name text not null,
+  kind source_t not null,
+  notes text
+);
+
+create table if not exists imports (
+  id text primary key default gen_random_uuid()::text,
+  created_at timestamptz not null default now(),
+  user_id uuid references auth.users(id),
+  user_name text,
+  dataset text not null,            -- seguidores | publicaciones | creadores | audiencias | campanas
+  platform platform_t,
+  period_from date,
+  period_to date,
+  source_id text references data_sources(id),
+  source source_t not null default 'import',
+  file_name text,
+  status validation_t not null default 'pendiente',
+  rows_total int, rows_ok int, rows_duplicated int, rows_error int, rows_skipped int,
+  column_mapping jsonb,
+  raw_rows jsonb,                   -- conserva el archivo original fila a fila
+  notes text
+);
+
+-- ---------- Publicaciones y métricas ----------
+create table if not exists posts (
+  id text primary key,
+  external_id text,
+  url text,
+  platform platform_t not null,
+  account_id text references social_accounts(id),
+  creator_id text references creators(id),
+  unit_id text references units(id), -- unidad al momento de publicar (conserva histórico)
+  campaign_id text,
+  published_at date not null,
+  published_time text check (published_time ~ '^[0-2][0-9]:[0-5][0-9]$'), -- hora local Ecuador HH:MM; null si la fuente no la entrega
+  title text,
+  topic text,
+  objective text,
+  funnel_stage text check (funnel_stage in ('reconocimiento','consideracion','conversion','fidelizacion')),
+  format text check (format in ('reel','video','carrusel','imagen','tiktok','historia','otro')),
+  duration_s numeric,
+  thumbnail_url text,
+  source source_t not null,
+  import_id text references imports(id),
+  dedupe_key text unique,           -- platform|external_id  o  platform|url
+  created_at timestamptz not null default now()
+);
+
+create table if not exists post_metrics (
+  id text primary key default gen_random_uuid()::text,
+  post_id text not null references posts(id) on delete cascade,
+  captured_at date not null,
+  reach bigint, impressions bigint, views bigint, views_3s bigint,
+  avg_watch_s numeric, total_watch_s numeric, completion_rate numeric,
+  likes bigint, comments bigint, shares bigint, saves bigint,
+  profile_visits bigint, clicks bigint, leads bigint, conversions bigint,
+  follows bigint,
+  source source_t not null,
+  import_id text references imports(id),
+  validation validation_t not null default 'validado',
+  unique(post_id, captured_at, source)
+);
+
+-- Histórico de cuentas (valor acumulado a una fecha de corte).
+create table if not exists account_snapshots (
+  id text primary key default gen_random_uuid()::text,
+  account_id text not null references social_accounts(id),
+  date date not null,               -- fecha de corte
+  followers bigint,                 -- seguidores a esa fecha
+  gained bigint, lost bigint,       -- del intervalo que termina en `date`
+  profile_visits bigint, website_clicks bigint,
+  account_reach bigint,             -- alcance único del intervalo (NO sumable entre intervalos)
+  leads bigint,
+  source source_t not null,
+  import_id text references imports(id),
+  validation validation_t not null default 'validado',
+  unique(account_id, date, source)
+);
+
+-- Audiencias: distribución porcentual por dimensión.
+create table if not exists audiences (
+  id text primary key default gen_random_uuid()::text,
+  account_id text not null references social_accounts(id),
+  date date not null,
+  audience_type text not null check (audience_type in ('seguidores','alcanzada','interaccion')),
+  dimension text not null check (dimension in ('pais','provincia','ciudad','edad','genero','edad_genero')),
+  key text not null,
+  value_pct numeric,                -- 0–100
+  source source_t not null,
+  import_id text references imports(id),
+  unique(account_id, date, audience_type, dimension, key, source)
+);
+
+-- ---------- Campañas y activaciones ----------
+create table if not exists campaigns (
+  id text primary key,
+  name text not null,
+  objective text,
+  unit_id text references units(id),
+  start_date date not null,
+  end_date date not null,
+  platforms platform_t[] default '{}',
+  investment numeric,
+  success_kpis text,
+  creator_ids text[] default '{}',
+  source source_t not null default 'manual',
+  created_at timestamptz not null default now()
+);
+create table if not exists activations (
+  id text primary key default gen_random_uuid()::text,
+  campaign_id text not null references campaigns(id) on delete cascade,
+  creator_id text references creators(id),
+  post_id text references posts(id),
+  activation_date date
+);
+
+-- ---------- Integraciones (solo servidor) ----------
+create table if not exists integration_credentials (
+  id text primary key,              -- 'meta' | 'tiktok_business'
+  access_token text not null,
+  refresh_token text,
+  expires_at timestamptz,
+  meta jsonb default '{}'::jsonb,   -- page_ids, ig_user_ids, business ids
+  updated_at timestamptz not null default now()
+);
+create table if not exists sync_runs (
+  id text primary key default gen_random_uuid()::text,
+  provider text not null,
+  started_at timestamptz not null default now(),
+  finished_at timestamptz,
+  status text not null default 'running',
+  detail jsonb
+);
+
+-- ---------- Índices ----------
+create index if not exists posts_pub_idx on posts(published_at);
+create index if not exists posts_creator_idx on posts(creator_id);
+create index if not exists posts_unit_idx on posts(unit_id);
+create index if not exists pm_post_idx on post_metrics(post_id, captured_at desc);
+create index if not exists snap_idx on account_snapshots(account_id, date);
+
+-- Vista: última captura por publicación.
+create or replace view post_latest_metrics as
+select distinct on (post_id) * from post_metrics order by post_id, captured_at desc;
+
+-- ---------- Seguridad: RLS ----------
+alter table profiles enable row level security;
+alter table units enable row level security;
+alter table creators enable row level security;
+alter table creator_assignments enable row level security;
+alter table social_accounts enable row level security;
+alter table data_sources enable row level security;
+alter table imports enable row level security;
+alter table posts enable row level security;
+alter table post_metrics enable row level security;
+alter table account_snapshots enable row level security;
+alter table audiences enable row level security;
+alter table campaigns enable row level security;
+alter table activations enable row level security;
+alter table integration_credentials enable row level security;
+alter table sync_runs enable row level security;
+-- integration_credentials: SIN políticas => ningún usuario la lee ni escribe; solo service_role.
+
+create policy "perfil propio o admin" on profiles for select using (id = auth.uid() or is_admin());
+create policy "admin gestiona perfiles" on profiles for update using (is_admin());
+
+-- Lectura para cualquier miembro; escritura de datos para miembros (importar);
+-- estructura y borrado solo admin.
+do $$
+declare t text;
+begin
+  foreach t in array array['units','creators','creator_assignments','social_accounts','data_sources','campaigns','activations'] loop
+    execute format('create policy "leer %1$s" on %1$s for select using (is_member())', t);
+    execute format('create policy "admin escribe %1$s" on %1$s for all using (is_admin()) with check (is_admin())', t);
+  end loop;
+  foreach t in array array['imports','posts','post_metrics','account_snapshots','audiences'] loop
+    execute format('create policy "leer %1$s" on %1$s for select using (is_member())', t);
+    execute format('create policy "miembro inserta %1$s" on %1$s for insert with check (is_member())', t);
+    execute format('create policy "admin modifica %1$s" on %1$s for update using (is_admin())', t);
+    execute format('create policy "admin borra %1$s" on %1$s for delete using (is_admin())', t);
+  end loop;
+end $$;
+create policy "leer sync_runs" on sync_runs for select using (is_member());
+
+insert into data_sources(id,name,kind,notes) values
+ ('demo','Datos DEMO (ficticios)','demo','Solo para pruebas. Eliminar antes de usar en producción.'),
+ ('import_xlsx','Importación Excel','import',null),
+ ('import_csv','Importación CSV','import',null),
+ ('meta_graph','Meta Graph API (Instagram + Facebook)','api','Edge Function meta-sync'),
+ ('tiktok_business','TikTok API for Business','api','Edge Function tiktok-sync')
+on conflict do nothing;
+
+-- Para nombrar al primer administrador (reemplace el correo):
+-- update profiles set role='admin' where id = (select id from auth.users where email='correo@ute.edu.ec');
+
+
+-- =====================================================================
+-- Migración para instalaciones previas: hora de publicación
+-- =====================================================================
+alter table posts add column if not exists published_time text;
+alter table posts add column if not exists funnel_stage text check (funnel_stage in ('reconocimiento','consideracion','conversion','fidelizacion'));
+
+-- =====================================================================
+-- Clasificación de publicaciones (creador y etapa del embudo) por cualquier miembro.
+-- Solo cambia esos dos campos y deja constancia de quién, cuándo y el valor anterior.
+-- =====================================================================
+create table if not exists post_classification_log (
+  id bigint generated always as identity primary key,
+  post_id text not null references posts(id) on delete cascade,
+  changed_at timestamptz not null default now(),
+  changed_by uuid references auth.users(id),
+  old_creator_id text, new_creator_id text,
+  old_funnel_stage text, new_funnel_stage text
+);
+alter table post_classification_log enable row level security;
+drop policy if exists "leer clasificaciones" on post_classification_log;
+create policy "leer clasificaciones" on post_classification_log for select using (is_member());
+
+create or replace function public.classify_post(p_post_id text, p_creator_id text, p_funnel_stage text)
+returns void language plpgsql security definer set search_path = public as $$
+declare o posts%rowtype;
+begin
+  if not is_member() then raise exception 'No autorizado'; end if;
+  select * into o from posts where id = p_post_id for update;
+  if not found then raise exception 'Publicación no encontrada'; end if;
+  if p_creator_id is not null and not exists (select 1 from creators where id = p_creator_id) then raise exception 'Creador no existe'; end if;
+  update posts set creator_id = p_creator_id, funnel_stage = p_funnel_stage where id = p_post_id;
+  insert into post_classification_log(post_id, changed_by, old_creator_id, new_creator_id, old_funnel_stage, new_funnel_stage)
+  values (p_post_id, auth.uid(), o.creator_id, p_creator_id, o.funnel_stage, p_funnel_stage);
+end $$;
+revoke all on function public.classify_post(text, text, text) from public;
+grant execute on function public.classify_post(text, text, text) to authenticated;
+
+-- =====================================================================
+-- Análisis de IA por publicación (opcional). Solo escribe la Edge Function post-analyzer.
+-- Insert-only: cada análisis queda guardado con su fecha y modelo.
+-- =====================================================================
+create table if not exists post_ai_analyses (
+  id text primary key default gen_random_uuid()::text,
+  post_id text not null references posts(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  model text not null,
+  metrics_captured_at date,
+  result jsonb not null,
+  requested_by uuid references auth.users(id)
+);
+create index if not exists post_ai_post_idx on post_ai_analyses(post_id, created_at desc);
+alter table post_ai_analyses enable row level security;
+drop policy if exists post_ai_read on post_ai_analyses;
+create policy post_ai_read on post_ai_analyses for select using (is_member());
+
+
+-- ---------------------------------------------------------------------
+-- v2 (dic 2026): indicadores adicionales. Todos opcionales (null = No disponible).
+-- Orgánico vs pagado por publicación; seguidores vs no seguidores y clics de contacto por cuenta.
+alter table post_metrics add column if not exists reach_paid bigint;
+alter table post_metrics add column if not exists views_paid bigint;
+alter table account_snapshots add column if not exists reach_followers bigint;
+alter table account_snapshots add column if not exists reach_non_followers bigint;
+alter table account_snapshots add column if not exists contact_clicks bigint;
+
+-- Miniaturas de las publicaciones (las URLs de Meta caducan): bucket público de solo lectura.
+-- Solo la función de sincronización (service_role) puede escribir.
+insert into storage.buckets (id, name, public) values ('thumbs', 'thumbs', true) on conflict (id) do nothing;
+
+-- Proyectos nuevos de Supabase ya no exponen tablas automáticamente: permisos explícitos.
+-- La seguridad real la ponen las políticas RLS de arriba (cada tabla tiene RLS activado).
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant all on all tables in schema public to service_role;
+grant usage, select on all sequences in schema public to authenticated, service_role;
+alter table social_accounts add column if not exists last_sync_at timestamptz;

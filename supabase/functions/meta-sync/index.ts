@@ -1,0 +1,193 @@
+// =====================================================================
+// meta-sync · Instagram (Graph API con Facebook/Business login) + Páginas de Facebook
+// Captura diaria: seguidores, ganados/perdidos, métricas por publicación de los
+// últimos LOOKBACK_DAYS días (cada día queda una nueva captura) y, los lunes o en
+// ejecución manual, la demografía de seguidores y de quienes interactuaron.
+// No sobrescribe nada: todo se inserta con fecha de captura y source='api'.
+//
+// Secretos requeridos (supabase secrets set ...):
+//   META_ACCESS_TOKEN   Token de Usuario del Sistema de Business Manager (no caduca)
+//   META_GRAPH_VERSION  Opcional, ej. v27.0 (por defecto v27.0)
+//   CRON_SECRET         Secreto para ejecuciones programadas
+// Las cuentas a sincronizar son las filas de social_accounts con api_enabled = true y
+// external_id = ID de la cuenta de Instagram profesional o ID de la Página de Facebook.
+// =====================================================================
+import { admin, authorize, cors, json, ecDate, ecDateTime, num, startRun, endRun, insertIgnore, upsertToday, persistThumb, toPct } from '../_shared/common.ts';
+
+const V = Deno.env.get('META_GRAPH_VERSION') || 'v27.0';
+const G = `https://graph.facebook.com/${V}`;
+const LOOKBACK_DAYS = Number(Deno.env.get('META_LOOKBACK_DAYS') || 60);
+/** Límite de tiempo por corrida (plan gratuito: 150 s). Las cuentas pendientes siguen en la próxima corrida. */
+const BUDGET_MS = Number(Deno.env.get('META_BUDGET_MS') || 110000);
+let DEADLINE = 0;
+const late = () => Date.now() > DEADLINE;
+
+// Métricas por tipo de contenido (Instagram Media Insights). Si Meta retira alguna,
+// el código la omite y la deja como null ("No disponible"), sin romper la sincronización.
+const IG_METRICS: Record<string, string[]> = {
+  FEED: ['reach', 'views', 'likes', 'comments', 'shares', 'saved', 'profile_visits', 'follows'],
+  REELS: ['reach', 'views', 'likes', 'comments', 'shares', 'saved', 'ig_reels_avg_watch_time', 'ig_reels_video_view_total_time'],
+  STORY: ['reach', 'views', 'replies', 'shares', 'total_interactions', 'follows', 'profile_visits', 'navigation'],
+};
+// Facebook (métricas vigentes tras la depuración de nov. 2025; verificar en el changelog de Meta)
+const FB_POST_METRICS = ['post_total_media_view_unique', 'post_media_view', 'post_clicks'];
+
+async function g(path: string, token: string, params: Record<string, string> = {}) {
+  const u = new URL(`${G}/${path}`);
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+  u.searchParams.set('access_token', token);
+  const r = await fetch(u);
+  const body = await r.json();
+  if (body.error) throw new Error(`Meta ${path}: ${body.error.message} (código ${body.error.code})`);
+  return body;
+}
+async function paged(path: string, token: string, params: Record<string, string>, max = 500) {
+  const out: any[] = []; let res = await g(path, token, params);
+  out.push(...(res.data || []));
+  while (res.paging?.next && out.length < max) { const r = await fetch(res.paging.next); res = await r.json(); if (res.error) break; out.push(...(res.data || [])); }
+  return out;
+}
+/** Pide métricas en bloque; si la API rechaza alguna, las pide una por una. */
+async function insights(id: string, token: string, metrics: string[], extra: Record<string, string> = {}) {
+  const pick = (data: any[]) => Object.fromEntries(data.map((m: any) => [m.name, m.total_value?.value ?? m.values?.[0]?.value ?? null]));
+  try { return pick((await g(`${id}/insights`, token, { metric: metrics.join(','), ...extra })).data || []); }
+  catch {
+    const out: Record<string, unknown> = {};
+    for (const m of metrics) { try { Object.assign(out, pick((await g(`${id}/insights`, token, { metric: m, ...extra })).data || [])); } catch { out[m] = null; } }
+    return out;
+  }
+}
+const formatOf = (mt: string, mpt: string) => (mpt === 'REELS' ? 'reel' : mt === 'CAROUSEL_ALBUM' ? 'carrusel' : mt === 'VIDEO' ? 'video' : mpt === 'STORY' ? 'historia' : 'imagen');
+
+/**
+ * Historias de Instagram: la API solo devuelve las historias activas (últimas 24 h).
+ * Por eso esta parte corre cada 4 horas (cron "only":"stories"). Las métricas de una historia
+ * se sobrescriben solo dentro del mismo día de captura, para quedarse con el valor más completo
+ * antes de que expire; capturas de días distintos nunca se tocan.
+ */
+async function syncIgStories(db: any, acc: any, token: string, today: string, log: any) {
+  const stories = await paged(`${acc.external_id}/stories`, token, { fields: 'id,caption,media_type,media_product_type,permalink,timestamp,thumbnail_url', limit: '50' });
+  for (const m of stories) {
+    const { date: published, time: publishedTime } = ecDateTime(m.timestamp);
+    await insertIgnore(db, 'posts', [{ id: `ig_${m.id}`, external_id: m.id, url: m.permalink || null, platform: 'instagram', account_id: acc.id, creator_id: null, unit_id: acc.unit_id,
+      published_at: published, published_time: publishedTime, title: (m.caption || '').split('\n')[0].slice(0, 120) || 'Historia', format: 'historia', thumbnail_url: m.thumbnail_url || null, source: 'api', dedupe_key: `instagram|${m.id}` }], 'dedupe_key');
+    await persistThumb(db, `instagram|${m.id}`, m.thumbnail_url || m.media_url);
+    const ins = await insights(m.id, token, IG_METRICS.STORY);
+    const { data: p } = await db.from('posts').select('id').eq('dedupe_key', `instagram|${m.id}`).single();
+    const row = { post_id: p.id, captured_at: today, reach: num(ins.reach), impressions: null, views: num(ins.views), views_3s: null, avg_watch_s: null, total_watch_s: null, completion_rate: null,
+      likes: null, comments: num(ins.replies), shares: num(ins.shares), saves: null, profile_visits: num(ins.profile_visits), clicks: null, leads: null, conversions: null, follows: num(ins.follows), source: 'api', validation: 'validado' };
+    const { error } = await db.from('post_metrics').upsert([row], { onConflict: 'post_id,captured_at,source' });
+    if (error) throw new Error(`post_metrics (historia): ${error.message}`);
+    log.stories = (log.stories || 0) + 1;
+  }
+}
+
+async function syncInstagram(db: any, acc: any, token: string, today: string, withDemo: boolean, log: any) {
+  await syncIgStories(db, acc, token, today, log);
+  const yesterday = ecDate(-1);
+  const prof = await g(acc.external_id, token, { fields: 'followers_count,username' });
+  // Seguidores ganados / perdidos del día anterior
+  let gained: number | null = null, lost: number | null = null, reach: number | null = null;
+  try {
+    const since = String(Math.floor(new Date(`${yesterday}T05:00:00Z`).getTime() / 1000)), until = String(Number(since) + 86400);
+    const fu = await g(`${acc.external_id}/insights`, token, { metric: 'follows_and_unfollows', period: 'day', metric_type: 'total_value', breakdown: 'follow_type', since, until });
+    for (const r of fu.data?.[0]?.total_value?.breakdowns?.[0]?.results || []) { if (r.dimension_values?.[0] === 'FOLLOWER') gained = num(r.value); if (r.dimension_values?.[0] === 'NON_FOLLOWER') lost = num(r.value); }
+    const re = await g(`${acc.external_id}/insights`, token, { metric: 'reach', period: 'day', metric_type: 'total_value', since, until });
+    reach = num(re.data?.[0]?.total_value?.value);
+  } catch (e) { log.warnings.push(`IG ${acc.handle}: seguidores ganados/perdidos no disponibles (${(e as Error).message}). Meta no los entrega a cuentas con menos de 100 seguidores.`); }
+  await insertIgnore(db, 'account_snapshots', [{ account_id: acc.id, date: yesterday, followers: num(prof.followers_count), gained, lost, profile_visits: null, website_clicks: null, account_reach: reach, source: 'api', validation: 'validado' }], 'account_id,date,source');
+
+  // Publicaciones recientes
+  const sinceTs = String(Math.floor(Date.now() / 1000) - LOOKBACK_DAYS * 86400);
+  const media = await paged(`${acc.external_id}/media`, token, { fields: 'id,caption,media_type,media_product_type,permalink,timestamp,thumbnail_url,media_url', since: sinceTs, limit: '50' });
+  for (const m of media) {
+    if (late()) { log.partial = true; break; }
+    const { date: published, time: publishedTime } = ecDateTime(m.timestamp);
+    const postId = `ig_${m.id}`;
+    // El creador no viene de la API: se asigna después en la ficha de la publicación.
+    await insertIgnore(db, 'posts', [{ id: postId, external_id: m.id, url: m.permalink, platform: 'instagram', account_id: acc.id, creator_id: null, unit_id: acc.unit_id,
+      published_at: published, published_time: publishedTime, title: (m.caption || '').split('\n')[0].slice(0, 120) || '(sin texto)', format: formatOf(m.media_type, m.media_product_type), thumbnail_url: m.thumbnail_url || (m.media_type === 'IMAGE' || m.media_type === 'CAROUSEL_ALBUM' ? m.media_url : null) || null, source: 'api', dedupe_key: `instagram|${m.id}` }], 'dedupe_key');
+    await persistThumb(db, `instagram|${m.id}`, m.thumbnail_url || m.media_url);
+    const kind = m.media_product_type === 'REELS' ? 'REELS' : 'FEED';
+    const ins = await insights(m.id, token, IG_METRICS[kind]);
+    const avgMs = num(ins.ig_reels_avg_watch_time), totMs = num(ins.ig_reels_video_view_total_time);
+    // La publicación puede existir con otro id (importada antes): se busca por dedupe_key
+    const { data: p } = await db.from('posts').select('id').eq('dedupe_key', `instagram|${m.id}`).single();
+    await upsertToday(db, 'post_metrics', [{ post_id: p.id, captured_at: today, reach: num(ins.reach), impressions: null, views: num(ins.views), views_3s: null,
+      avg_watch_s: avgMs === null ? null : avgMs / 1000, total_watch_s: totMs === null ? null : totMs / 1000, completion_rate: null,
+      likes: num(ins.likes), comments: num(ins.comments), shares: num(ins.shares), saves: num(ins.saved), profile_visits: num(ins.profile_visits), clicks: null, leads: null, conversions: null, follows: num(ins.follows), source: 'api', validation: 'validado' }], 'post_id,captured_at,source');
+    log.posts++;
+  }
+
+  // Demografía (lunes o manual). Meta solo entrega la foto actual: guardarla construye el histórico.
+  if (withDemo) {
+    for (const [metric, type] of [['follower_demographics', 'seguidores'], ['engaged_audience_demographics', 'interaccion']] as const) {
+      for (const [bd, dim] of [['age', 'edad'], ['gender', 'genero'], ['city', 'ciudad'], ['country', 'pais']] as const) {
+        try {
+          const r = await g(`${acc.external_id}/insights`, token, { metric, period: 'lifetime', metric_type: 'total_value', breakdown: bd, timeframe: 'this_month' });
+          const pairs: [string, number][] = (r.data?.[0]?.total_value?.breakdowns?.[0]?.results || []).map((x: any) => [String(x.dimension_values[0]), Number(x.value)]);
+          const label = (k: string) => (dim === 'genero' ? ({ F: 'Mujer', M: 'Hombre', U: 'No especificado' } as any)[k] || k : k);
+          await insertIgnore(db, 'audiences', toPct(pairs).map(([k, v]) => ({ account_id: acc.id, date: today, audience_type: type, dimension: dim, key: label(k), value_pct: v, source: 'api' })), 'account_id,date,audience_type,dimension,key,source');
+        } catch (e) { log.warnings.push(`IG ${acc.handle} ${metric}/${bd}: ${(e as Error).message}`); }
+      }
+    }
+  }
+}
+
+async function syncFacebook(db: any, acc: any, userToken: string, today: string, log: any) {
+  const yesterday = ecDate(-1);
+  const page = await g(acc.external_id, userToken, { fields: 'access_token,followers_count,name' });
+  const token = page.access_token || userToken;
+  const day = await insights(acc.external_id, token, ['page_daily_follows_unique', 'page_daily_unfollows_unique', 'page_total_media_view_unique'], { period: 'day', since: yesterday, until: today });
+  await insertIgnore(db, 'account_snapshots', [{ account_id: acc.id, date: yesterday, followers: num(page.followers_count), gained: num(day.page_daily_follows_unique), lost: num(day.page_daily_unfollows_unique),
+    profile_visits: null, website_clicks: null, account_reach: num(day.page_total_media_view_unique), source: 'api', validation: 'validado' }], 'account_id,date,source');
+  const since = ecDate(-LOOKBACK_DAYS);
+  const posts = await paged(`${acc.external_id}/posts`, token, { fields: 'id,message,created_time,permalink_url,full_picture,attachments{media_type},shares,comments.summary(true).limit(0),reactions.summary(true).limit(0)', since, limit: '50' });
+  for (const m of posts) {
+    if (late()) { log.partial = true; break; }
+    const mt = m.attachments?.data?.[0]?.media_type || '';
+    await insertIgnore(db, 'posts', [{ id: `fb_${m.id}`, external_id: m.id, url: m.permalink_url, platform: 'facebook', account_id: acc.id, creator_id: null, unit_id: acc.unit_id,
+      published_at: ecDateTime(m.created_time).date, published_time: ecDateTime(m.created_time).time, title: (m.message || '').split('\n')[0].slice(0, 120) || '(sin texto)', format: /video/i.test(mt) ? 'video' : /album/i.test(mt) ? 'carrusel' : 'imagen', thumbnail_url: m.full_picture || null, source: 'api', dedupe_key: `facebook|${m.id}` }], 'dedupe_key');
+    await persistThumb(db, `facebook|${m.id}`, m.full_picture);
+    const ins = await insights(m.id, token, FB_POST_METRICS, { period: 'lifetime' });
+    const { data: p } = await db.from('posts').select('id').eq('dedupe_key', `facebook|${m.id}`).single();
+    await upsertToday(db, 'post_metrics', [{ post_id: p.id, captured_at: today, reach: num(ins.post_total_media_view_unique), impressions: null, views: num(ins.post_media_view),
+      likes: num(m.reactions?.summary?.total_count), comments: num(m.comments?.summary?.total_count), shares: num(m.shares?.count ?? 0), saves: null, // Facebook no entrega guardados
+      clicks: num(ins.post_clicks), profile_visits: null, leads: null, conversions: null, follows: null, source: 'api', validation: 'validado' }], 'post_id,captured_at,source');
+    log.posts++;
+  }
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  const db = admin();
+  let runId = '';
+  try {
+    const who = await authorize(req, db);
+    const token = Deno.env.get('META_ACCESS_TOKEN');
+    if (!token) return json({ error: 'Falta el secreto META_ACCESS_TOKEN. Ver docs/INTEGRACIONES.md' }, 400);
+    const body = await req.json().catch(() => ({}));
+    runId = await startRun(db, 'meta-sync');
+    const today = ecDate(0);
+    const withDemo = body.mode === 'manual' || new Date().getUTCDay() === 1;
+    const { data: accounts } = await db.from('social_accounts').select('*').eq('api_enabled', true).in('platform', ['instagram', 'facebook']).not('external_id', 'is', null).order('last_sync_at', { ascending: true, nullsFirst: true });
+    DEADLINE = Date.now() + BUDGET_MS;
+    const log: any = { by: who, accounts: 0, posts: 0, stories: 0, warnings: [] as string[], errors: [] as string[] };
+    for (const acc of accounts || []) {
+      if (late()) { log.pending = (log.pending || 0) + 1; continue; }
+      try {
+        if (body.only !== 'stories') await db.from('social_accounts').update({ last_sync_at: new Date().toISOString() }).eq('id', acc.id);
+        if (body.only === 'stories') { if (acc.platform === 'instagram') { await syncIgStories(db, acc, token, today, log); log.accounts++; } continue; }
+        if (acc.platform === 'instagram') await syncInstagram(db, acc, token, today, withDemo, log); else await syncFacebook(db, acc, token, today, log); log.accounts++;
+      }
+      catch (e) { log.errors.push(`${acc.platform} ${acc.handle}: ${(e as Error).message}`); }
+    }
+    await db.from('imports').insert({ dataset: 'api_meta', source_id: 'meta_graph', source: 'api', user_name: who, period_to: today, status: log.errors.length ? 'con_advertencias' : 'validado', rows_ok: log.posts + log.stories, notes: [...log.errors, ...log.warnings].slice(0, 20).join(' | ') || null });
+    await endRun(db, runId, log.errors.length ? (log.accounts ? 'parcial' : 'error') : 'ok', log);
+    return json(log);
+  } catch (e) {
+    if (e instanceof Response) return e;
+    if (runId) await endRun(db, runId, 'error', { error: (e as Error).message });
+    return json({ error: (e as Error).message }, 500);
+  }
+});
