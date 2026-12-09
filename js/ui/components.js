@@ -30,6 +30,7 @@ export const ICONS = {
   up: P('<path d="M6 15l6-6 6 6"/>'), down: P('<path d="M6 9l6 6 6-6"/>'), flat: P('<path d="M5 12h14"/>'),
   info: P('<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>'),
   alert: P('<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/>'),
+  bell: P('<path d="M6 16V11a6 6 0 0112 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 004 0"/>'),
   bulb: P('<path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.9c.6.4 1 1.1 1 1.9V16h5v-.2c0-.8.4-1.5 1-1.9A6 6 0 0012 3z"/>'),
   chart: P('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'),
   x: P('<path d="M6 6l12 12M18 6L6 18"/>'),

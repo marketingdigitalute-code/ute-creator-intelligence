@@ -201,6 +201,19 @@ async function syncInstagram(db: any, acc: any, token: string, today: string, wi
   }
 }
 
+/** Comentarios de una publicación de Facebook: igual que Instagram, pero la "propia cuenta" es la página (from.id). */
+async function syncFbComments(db: any, postId: string, fbId: string, pageId: string, token: string) {
+  const rows = await paged(`${fbId}/comments`, token, { fields: 'id,from{id},created_time,comments.limit(50){from{id}}', filter: 'toplevel', limit: '50' }, 300);
+  const own = (c: any) => c.from?.id === pageId;
+  const people = rows.filter((c: any) => !own(c));
+  // Sin pages_read_user_content Meta no entrega "from": entonces "respondidos" queda en null (No disponible), nunca en 0.
+  const known = rows.every((c: any) => c.from?.id) && rows.every((c: any) => (c.comments?.data || []).every((r: any) => r.from?.id));
+  const answered = known ? people.filter((c: any) => (c.comments?.data || []).some(own)).length : null;
+  const last = people.reduce((m: string | null, c: any) => (!m || c.created_time > m ? c.created_time : m), null);
+  const { error } = await db.from('post_comment_stats').upsert([{ post_id: postId, comments_top: people.length, answered, unanswered: answered === null ? null : people.length - answered, last_comment_at: last, checked_at: new Date().toISOString(), source: 'api' }], { onConflict: 'post_id' });
+  if (error) throw new Error(`post_comment_stats: ${error.message}`);
+}
+
 async function syncFacebook(db: any, acc: any, userToken: string, today: string, log: any) {
   const yesterday = ecDate(-1);
   const page = await g(acc.external_id, userToken, { fields: 'access_token,followers_count,name' });
@@ -222,6 +235,10 @@ async function syncFacebook(db: any, acc: any, userToken: string, today: string,
     await upsertToday(db, 'post_metrics', [{ post_id: p.id, captured_at: today, reach: num(ins.post_total_media_view_unique), impressions: null, views: num(ins.post_media_view),
       likes: num(m.reactions?.summary?.total_count), comments: num(m.comments?.summary?.total_count), shares: num(m.shares?.count ?? 0), saves: null, // Facebook no entrega guardados
       clicks: num(ins.post_clicks), profile_visits: null, leads: null, conversions: null, follows: null, source: 'api', validation: 'validado' }], 'post_id,captured_at,source');
+    if (num(m.comments?.summary?.total_count) > 0 && !late()) {
+      try { await syncFbComments(db, p.id, m.id, acc.external_id, token); log.comments = (log.comments || 0) + 1; }
+      catch (e) { log.warnings.push(`comentarios ${acc.handle}: ${(e as Error).message}`); }
+    }
     log.posts++;
   }
 }

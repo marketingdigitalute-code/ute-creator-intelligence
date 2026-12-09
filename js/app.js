@@ -9,6 +9,7 @@ import { buildDemo } from './core/demo.js';
 import { ICONS, esc, $, $$, initTooltips, modal, toast, animateCounts } from './ui/components.js';
 import { destroyCharts, mountSparks } from './ui/charts.js';
 import { VIEWS, NAV, navFor, CREATOR_VIEWS } from './views/index.js';
+import { alertBell, alertBanner, openAlerts } from './views/alerts.js';
 
 const app = { filters: { preset: 'mes_actual', platform: 'all', unit: 'all', creator: 'all', format: 'all', funnel: 'all', custom: null }, enrichedCache: null, view: 'inicio', local: {}, filtersOpen: false };
 globalThis.__app = app; // para depuración y pruebas
@@ -41,6 +42,7 @@ function shell() {
         <div class="crumb" id="crumb"></div>
         <div class="top-right">
           <div class="updated" id="updated"></div>
+          <span id="alerts"></span>
           <button class="btn ghost" id="helpBtn" title="Glosario y ayuda" aria-label="Glosario">${ICONS.book}</button>
           ${store.user.role === 'creador' ? '' : `<a class="btn primary" href="#importacion">${ICONS.upload}<span>Importar</span></a>`}
         </div>
@@ -50,6 +52,7 @@ function shell() {
   initTooltips();
   $('#menuBtn').onclick = () => $('#side').classList.toggle('open');
   $('#helpBtn').onclick = openGlossary;
+  document.addEventListener('click', (e) => { if (e.target.closest('[data-open-alerts]')) openAlerts(buildCtx()); });
   $('#nav').addEventListener('click', () => $('#side').classList.remove('open'));
 }
 
@@ -127,11 +130,12 @@ function render() {
   $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === app.view));
   if ($('#navMore') && $('#navMore a.active')) $('#navMore').open = true;
   const ctx = buildCtx();
+  $('#alerts').innerHTML = alertBell(ctx);
   // Contenedor nuevo en cada render: evita que los listeners de vistas anteriores se acumulen.
   const prevEl = $('#view'); const el = prevEl.cloneNode(false); if (!prevEl.isConnected) return; try { prevEl.replaceWith(el); } catch { return; } // un blur puede disparar otro render a mitad de camino
   const demoBanner = store.hasDemo() ? `<div class="banner demo slim">${ICONS.alert}<div><b>Datos DEMO ficticios</b> · no son resultados de UTE · <a href="#configuracion">eliminar</a></div></div>` : '';
   try {
-    el.innerHTML = demoBanner + VIEWS[app.view].render(ctx);
+    el.innerHTML = demoBanner + (app.view === 'dashboard' ? alertBanner(ctx) : '') + VIEWS[app.view].render(ctx);
     VIEWS[app.view].after?.(el, ctx);
     declutter(el);
     filterBar(el, ctx);

@@ -1109,3 +1109,11 @@ select option, select optgroup { background: #fff !important; color: #292929 !im
 .lightbox img{max-width:94vw;max-height:90vh;object-fit:contain;border-radius:6px}
 .lightbox .btn{position:fixed;top:16px;right:16px}
 .thumb{cursor:pointer}
+
+/* Alertas de comentarios sin responder */
+.bell { position: relative; }
+.bell.on svg { color: #C2412D; }
+.bell-n { position: absolute; top: -4px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #C2412D; color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
+.banner.alertc { background: #FDF0EC; border-color: #F0C6B8; color: #7A2414; align-items: center; }
+.banner.alertc > div { flex: 1; }
+.al-go { display: inline-block; margin-top: 4px; font-size: 12px; font-weight: 600; color: #C2412D; text-decoration: none; } .al-go:hover { text-decoration: underline; }
