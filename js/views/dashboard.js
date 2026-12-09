@@ -5,6 +5,7 @@ import { lineChart, barChart, doughnut, mountSparks } from '../ui/charts.js';
 import { median, accountGrowth, snapshotAtOrBefore } from '../core/metrics.js';
 import { filterPosts, snapsByAccount, PLATFORMS, FORMATS, FORMAT_COLOR, FUNNEL, FUNNEL_COLOR } from '../core/analytics.js';
 import { bindPostClicks } from './shared.js';
+import { topTriple } from './tops.js';
 
 const ALL = { platform: 'all', unit: 'all', creator: 'all', format: 'all', funnel: 'all' };
 const sum = (xs, f) => { const v = xs.map(f).filter(isNum); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
@@ -174,10 +175,12 @@ function impactSection(ctx, cur, prev, accs) {
     const reach = sum(xs, (x) => x.m.reach), preach = sum(px, (x) => x.m.reach);
     const inter = sum(xs, (x) => x.interactions), pinter = sum(px, (x) => x.interactions);
     const com = sum(xs, (x) => x.m.comments), pcom = sum(px, (x) => x.m.comments);
-    const withCm = xs.filter((x) => x.cm && isNum(x.cm.comments_top));
+    const cmAll = xs.filter((x) => x.cm && isNum(x.cm.comments_top));
+    const withCm = cmAll.filter((x) => isNum(x.cm.answered));
     const top = sum(withCm, (x) => x.cm.comments_top), ans = sum(withCm, (x) => x.cm.answered);
     const pend = withCm.filter((x) => x.cm.unanswered > 0).length;
     const cmBox = withCm.length ? (top ? `<div class="imc"><div class="imc-h"><b>${fmt(ans, 'int')} de ${fmt(top, 'int')}</b> comentarios respondidos <span class="${ans / top >= 0.8 ? 'up' : ans / top >= 0.4 ? '' : 'down'}">(${fmt((ans / top) * 100, 'int')} %)</span></div><div class="spl-bar"><i style="width:${(ans / top) * 100}%;background:#2F7D5B"></i><i style="width:${100 - (ans / top) * 100}%;background:#C2412D"></i></div><small class="muted">${fmt(top - ans, 'int')} sin respuesta en ${pend} ${pend === 1 ? 'publicación' : 'publicaciones'} · revisado ${fmtDate(withCm.map((x) => x.cm.checked_at).sort().pop().slice(0, 10))}</small></div>` : '<div class="imc"><small class="muted">Las publicaciones revisadas no tienen comentarios de personas.</small></div>')
+      : cmAll.length ? `<div class="imc"><div class="imc-h"><b>${fmt(sum(cmAll, (x) => x.cm.comments_top), 'int')}</b> comentarios de personas en ${cmAll.length} ${cmAll.length === 1 ? 'publicación' : 'publicaciones'}</div><small class="muted">¿Se respondieron? <b>No disponible</b>: Meta solo dice quién respondió si el token tiene el permiso instagram_manage_comments.</small></div>`
       : `<div class="imc"><small class="muted">${pk === 'instagram' ? (isNum(com) && com > 0 ? 'Respondidos: se calcula en la próxima sincronización automática (cada hora).' : 'Sin comentarios en el periodo.') : esc(NO_CM[pk] || 'Respuestas a comentarios no disponibles.')}</small></div>`;
     const ranked = xs.filter((x) => isNum(x.idx) && x.perf !== 'reciente').sort((a, b) => b.idx - a.idx);
     return `<div class="card dcard imp" style="--pc:${PLAT_COLOR[pk] || '#0F4495'}">
@@ -192,7 +195,7 @@ function impactSection(ctx, cur, prev, accs) {
   }).join('');
   const pendList = cur.filter((x) => x.cm && x.cm.unanswered > 0).sort((a, b) => b.cm.unanswered - a.cm.unanswered || (b.published_at > a.published_at ? 1 : -1)).slice(0, 8);
   const pendCard = pendList.length ? `<div class="card dcard"><h3>Comentarios sin responder</h3><div class="dposts">${pendList.map((x) => { const a = accOf(x.account_id); return `<div class="dpost" data-post="${esc(x.id)}" role="button" tabindex="0">${thumb(x)}<div><div class="rank-title">${esc(x.title)}</div><div class="rank-sub">${platBadge(x.platform)} <span>${esc(a?.handle || '')}</span><span>· ${fmtDate(x.published_at)}</span>${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Abrir ↗</a>` : ''}</div></div><div class="rank-val"><span class="down">${x.cm.unanswered}</span><small>de ${x.cm.comments_top} sin responder</small></div></div>`; }).join('')}</div></div>` : '';
-  return `<div class="imp-grid">${cards}</div>${pendCard}
+  return `<div class="imp-grid">${cards}</div>${topTriple(ctx, cur)}${pendCard}
     <p class="small muted dnote">"Funcionó" = alcance al menos 30 % sobre la mediana de la misma cuenta en los 180 días anteriores; "por debajo" = 30 % o más bajo. Indica asociación, no causa. Respondido = la cuenta contestó al comentario dentro de la publicación.</p>`;
 }
 
@@ -333,6 +336,7 @@ export const dashboardView = {
     el.querySelectorAll('[data-dps]').forEach((b) => b.addEventListener('click', () => { L.dpSort = b.dataset.dps; L.dpN = 24; ctx.rerender(); }));
     el.querySelectorAll('[data-dpf]').forEach((b) => b.addEventListener('click', () => tog('dpFmt', b.dataset.dpf)));
     el.querySelector('#dpMore')?.addEventListener('click', () => { L.dpN += 24; ctx.rerender(); });
+    el.querySelector('[data-toptab]')?.addEventListener('click', () => { L.rmode = 'top'; });
     el.querySelectorAll('[data-dgo]').forEach((b) => b.addEventListener('click', () => el.querySelector('#' + b.dataset.dgo)?.scrollIntoView({ behavior: 'smooth', block: 'start' })));
 
     const D = compute(ctx); const { cur, ms } = D; const lbl = ms.map((m) => m.label); const q = (id) => el.querySelector('#' + id);

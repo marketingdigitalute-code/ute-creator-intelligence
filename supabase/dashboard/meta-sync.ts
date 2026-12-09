@@ -169,9 +169,12 @@ async function syncIgComments(db: any, postId: string, mediaId: string, owner: s
   const rows = await paged(`${mediaId}/comments`, token, { fields: 'id,username,timestamp,replies.limit(50){username}', limit: '50' }, 300);
   const own = (u: string) => (u || '').toLowerCase() === (owner || '').toLowerCase();
   const people = rows.filter((c: any) => !own(c.username));
-  const answered = people.filter((c: any) => (c.replies?.data || []).some((r: any) => own(r.username))).length;
+  // Sin el permiso instagram_manage_comments Meta no entrega el autor de comentarios y respuestas:
+  // entonces no se puede saber si respondió la cuenta y "respondidos" queda en null (No disponible), nunca en 0.
+  const known = rows.every((c: any) => c.username) && rows.every((c: any) => (c.replies?.data || []).every((r: any) => r.username));
+  const answered = known ? people.filter((c: any) => (c.replies?.data || []).some((r: any) => own(r.username))).length : null;
   const last = people.reduce((m: string | null, c: any) => (!m || c.timestamp > m ? c.timestamp : m), null);
-  const { error } = await db.from('post_comment_stats').upsert([{ post_id: postId, comments_top: people.length, answered, unanswered: people.length - answered, last_comment_at: last, checked_at: new Date().toISOString(), source: 'api' }], { onConflict: 'post_id' });
+  const { error } = await db.from('post_comment_stats').upsert([{ post_id: postId, comments_top: people.length, answered, unanswered: answered === null ? null : people.length - answered, last_comment_at: last, checked_at: new Date().toISOString(), source: 'api' }], { onConflict: 'post_id' });
   if (error) throw new Error(`post_comment_stats: ${error.message}`);
 }
 

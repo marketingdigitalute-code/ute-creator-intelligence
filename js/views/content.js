@@ -5,6 +5,7 @@ import { filterPosts, FORMATS, PLATFORMS } from '../core/analytics.js';
 import { median } from '../core/metrics.js';
 import { pageHead, bindPostClicks, accountOf, comparePosts } from './shared.js';
 import { renderBuilder, bindBuilder } from './rankbuilder.js';
+import { topBoard, bindTopBoard } from './tops.js';
 
 const ALL = { platform: 'all', unit: 'all', creator: 'all', format: 'all', funnel: 'all' };
 const METRICS = {
@@ -61,17 +62,18 @@ function compareView(ctx) {
 
 export const content = {
   render(ctx) {
-    ctx.local.rmode ??= 'posts';
+    ctx.local.rmode ??= 'top';
     const posts = filterPosts(ctx.enriched, ALL, ctx.p), prevPosts = filterPosts(ctx.enriched, ALL, ctx.prev);
     if (!posts.length) return pageHead('Rankings', '', ctx) + empty('Sin publicaciones en el periodo', 'Cambie el periodo o importe métricas por publicación.', '<a class="btn primary" href="#importacion">Importar publicaciones</a>');
     const tab = (k, l) => `<button class="${ctx.local.rmode === k ? 'on' : ''}" data-rmode="${k}">${l}</button>`;
     return `${pageHead('Rankings', '', ctx)}
-      <div class="seg big rtabs">${tab('posts', 'Comparar publicaciones')}${tab('acc', 'Comparar cuentas y facultades')}</div>
-      ${ctx.local.rmode === 'posts' ? compareView(ctx) : renderBuilder(ctx, posts, prevPosts)}`;
+      <div class="seg big rtabs">${tab('top', 'Top publicaciones')}${tab('posts', 'Comparar publicaciones')}${tab('acc', 'Comparar cuentas y facultades')}</div>
+      ${ctx.local.rmode === 'top' ? topBoard(ctx, posts) : ctx.local.rmode === 'posts' ? compareView(ctx) : renderBuilder(ctx, posts, prevPosts)}`;
   },
   after(el, ctx) {
     const L = ctx.local;
     el.querySelectorAll('[data-rmode]').forEach((b) => b.addEventListener('click', () => { L.rmode = b.dataset.rmode; ctx.rerender(); }));
+    if (L.rmode === 'top') { bindTopBoard(el, ctx); bindPostClicks(el, ctx); return; }
     if (L.rmode !== 'posts') { bindBuilder(el, ctx, barChart); bindPostClicks(el, ctx); return; }
     el.querySelectorAll('[data-cf]').forEach((s) => s.addEventListener('change', () => { L[`cf${s.dataset.cf}`] = s.value; ctx.rerender(); }));
     el.querySelectorAll('[data-cp]').forEach((s) => s.addEventListener('change', () => { L[`cp${s.dataset.cp}`] = s.value; ctx.rerender(); }));
