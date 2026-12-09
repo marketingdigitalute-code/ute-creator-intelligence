@@ -25,13 +25,14 @@ export const UNIT_TYPES = { institucional: 'Institucional UTE', facultad: 'Facul
 export function enrichPosts(state) {
   const latest = latestByPost(state.post_metrics);
   const accById = new Map(state.accounts.map((a) => [a.id, a]));
+  const cstats = new Map((state.post_comment_stats || []).map((r) => [r.post_id, r]));
   const out = state.posts.map((p) => {
     const m = latest.get(p.id) || {};
     const it = interactionsOf(m);
     const acc = accById.get(p.account_id);
     // Si la publicación no trae unidad (p. ej. importada), hereda la de su cuenta institucional.
     return { ...p, unit_id: p.unit_id ?? (acc?.owner_type === 'institucional' ? acc.unit_id : null), m, captured_at: m.captured_at || null, interactions: it.value, interactionsPartial: it.partial,
-      er: erReach(m), owner_type: acc?.owner_type || null, metricSource: m.source || null };
+      er: erReach(m), owner_type: acc?.owner_type || null, metricSource: m.source || null, cm: cstats.get(p.id) || null };
   });
   // Impacto ("× lo normal"): alcance ÷ mediana de alcance de la MISMA cuenta (y mismo tipo: historias aparte)
   // en los 180 días ANTERIORES a la publicación. Así una cuenta que crece no infla sus publicaciones nuevas

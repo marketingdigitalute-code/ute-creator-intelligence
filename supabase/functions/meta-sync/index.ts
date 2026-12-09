@@ -82,6 +82,20 @@ async function syncIgStories(db: any, acc: any, token: string, today: string, lo
   }
 }
 
+/**
+ * Comentarios de una publicación de Instagram: cuántos comentarios de personas hay (sin contar los de la propia cuenta)
+ * y cuántos tienen al menos una respuesta de la cuenta. Es el estado actual (se reemplaza en cada corrida), no histórico.
+ */
+async function syncIgComments(db: any, postId: string, mediaId: string, owner: string, token: string) {
+  const rows = await paged(`${mediaId}/comments`, token, { fields: 'id,username,timestamp,replies.limit(50){username}', limit: '50' }, 300);
+  const own = (u: string) => (u || '').toLowerCase() === (owner || '').toLowerCase();
+  const people = rows.filter((c: any) => !own(c.username));
+  const answered = people.filter((c: any) => (c.replies?.data || []).some((r: any) => own(r.username))).length;
+  const last = people.reduce((m: string | null, c: any) => (!m || c.timestamp > m ? c.timestamp : m), null);
+  const { error } = await db.from('post_comment_stats').upsert([{ post_id: postId, comments_top: people.length, answered, unanswered: people.length - answered, last_comment_at: last, checked_at: new Date().toISOString(), source: 'api' }], { onConflict: 'post_id' });
+  if (error) throw new Error(`post_comment_stats: ${error.message}`);
+}
+
 async function syncInstagram(db: any, acc: any, token: string, today: string, withDemo: boolean, log: any) {
   await syncIgStories(db, acc, token, today, log);
   const yesterday = ecDate(-1);
@@ -116,6 +130,10 @@ async function syncInstagram(db: any, acc: any, token: string, today: string, wi
     await upsertToday(db, 'post_metrics', [{ post_id: p.id, captured_at: today, reach: num(ins.reach), impressions: null, views: num(ins.views), views_3s: null,
       avg_watch_s: avgMs === null ? null : avgMs / 1000, total_watch_s: totMs === null ? null : totMs / 1000, completion_rate: null,
       likes: num(ins.likes), comments: num(ins.comments), shares: num(ins.shares), saves: num(ins.saved), profile_visits: num(ins.profile_visits), clicks: null, leads: null, conversions: null, follows: num(ins.follows), source: 'api', validation: 'validado' }], 'post_id,captured_at,source');
+    if ((num(ins.comments) ?? 0) > 0 && !late()) {
+      try { await syncIgComments(db, p.id, m.id, prof.username || acc.handle, token); log.comments = (log.comments || 0) + 1; }
+      catch (e) { if (!log.commentsWarn) { log.commentsWarn = true; log.warnings.push(`IG ${acc.handle}: comentarios no disponibles (${(e as Error).message}).`); } }
+    }
     log.posts++;
   }
 

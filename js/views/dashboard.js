@@ -12,7 +12,7 @@ const med = (xs, f) => { const v = xs.map(f).filter(isNum); return v.length ? me
 const erOf = (xs) => { const ok = xs.filter((x) => isNum(x.interactions) && isNum(x.m.reach) && x.m.reach > 0); const r = sum(ok, (x) => x.m.reach); return r ? (sum(ok, (x) => x.interactions) / r) * 100 : null; };
 const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const AGE_ORDER = ['13-17', '18-24', '25-34', '35-44', '45-54', '55-64', '65+'];
-const SECTIONS = [['dPub', 'Publicaciones'], ['dCom', 'Comunidad'], ['dEng', 'Engagement'], ['dCon', 'Contenido'], ['dAud', 'Audiencia'], ['dFun', 'Embudo'], ['dEvo', 'Mes a mes']];
+const SECTIONS = [['dImp', 'Impacto por red'], ['dPub', 'Publicaciones'], ['dCom', 'Comunidad'], ['dEng', 'Engagement'], ['dCon', 'Contenido'], ['dAud', 'Audiencia'], ['dFun', 'Embudo'], ['dEvo', 'Mes a mes']];
 
 const isInst = (s, a) => s.units.find((u) => u.id === a.unit_id)?.type === 'institucional';
 const unitShort = (s, a) => (s.units.find((u) => u.id === a.unit_id)?.name || '').replace(' (DEMO)', '');
@@ -151,6 +151,51 @@ function postsSection(ctx, cur) {
     ${list.length > shown.length ? `<div style="text-align:center;margin-top:12px"><button class="btn" id="dpMore">Ver más (${list.length - shown.length})</button></div>` : ''}`;
 }
 
+// Impacto por red: qué se publicó, si funcionó frente al promedio de la propia cuenta, qué alcance e interacciones logró
+// y si se respondieron los comentarios. Sin dato = se dice por qué, no se rellena.
+const NO_CM = { facebook: 'Facebook: falta el permiso pages_read_user_content para leer comentarios y respuestas.', tiktok: 'TikTok: la API no entrega respuestas a comentarios.', youtube: 'YouTube: no conectado por API.', linkedin: 'LinkedIn: no conectado por API.' };
+function impactSection(ctx, cur, prev, accs) {
+  const s = ctx.state;
+  const plats = Object.keys(PLATFORMS).filter((pk) => cur.some((x) => x.platform === pk) || prev.some((x) => x.platform === pk) || accs.some((a) => a.platform === pk));
+  if (!plats.length) return '<div class="card muted">No hay publicaciones en este periodo.</div>';
+  const accOf = (id) => s.accounts.find((a) => a.id === id);
+  const dTxt = (v, pv) => { const d = dl(v, pv); return isNum(d) ? `<small class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '▲' : '▼'} ${fmt(Math.abs(d), 'int')} % vs periodo anterior</small>` : '<small class="muted">sin comparación</small>'; };
+  const num = (l, v, pv, kind = 'int') => `<div class="imn"><span>${l}</span><b>${isNum(v) ? fmt(v, kind) : '<span class="na">No disponible</span>'}</b>${isNum(v) ? dTxt(v, pv) : ''}</div>`;
+  const mini = (x, good) => { const a = accOf(x.account_id); return `<div class="dpost" data-post="${esc(x.id)}" role="button" tabindex="0">${thumb(x)}<div><div class="rank-title">${esc(x.title)}</div><div class="rank-sub"><span>${esc(a?.handle || '')}</span><span>· ${esc(FORMATS[x.format] || '')}</span><span>· ${fmtDate(x.published_at)}</span></div></div><div class="rank-val"><span class="${good ? 'up' : 'down'}">${vsTxt(x.idx)}</span><small>${isNum(x.m.reach) ? fmt(x.m.reach, 'int') + ' alcance' : ''}</small></div></div>`; };
+  const cards = plats.map((pk) => {
+    const xs = cur.filter((x) => x.platform === pk), px = prev.filter((x) => x.platform === pk);
+    if (!xs.length && !px.length) { const nA = accs.filter((a) => a.platform === pk).length; const why = pk === 'facebook' && !s.posts.some((x) => x.platform === 'facebook') ? 'Todavía no se pueden leer las publicaciones de las páginas: la app de Meta necesita el permiso pages_read_user_content. Mientras tanto solo se miden los seguidores.' : 'Sin publicaciones en este periodo.';
+      return `<div class="card dcard imp" style="--pc:${PLAT_COLOR[pk] || '#0F4495'}"><div class="imp-h">${platBadge(pk)}<h3>${esc(PLATFORMS[pk])}</h3><span class="imp-n"><b>—</b> ${nA} ${nA === 1 ? 'cuenta' : 'cuentas'}</span></div><p class="imp-v">${esc(why)}</p></div>`; }
+    const cnt = (k) => xs.filter((x) => x.perf === k).length;
+    const alto = cnt('alto'), medio = cnt('medio'), bajo = cnt('bajo'), rec = cnt('reciente'), sinBase = xs.length - alto - medio - bajo - rec;
+    const judged = alto + medio + bajo;
+    const seg = [[alto, '#2F7D5B', 'Funcionó (sobre su promedio)'], [medio, '#9AA5B1', 'En su promedio'], [bajo, '#C2412D', 'Por debajo de su promedio'], [rec, '#5B8DD6', 'Aún sumando (menos de 7 días)'], [sinBase, '#D9DEE4', 'Sin base para comparar']].filter((r) => r[0] > 0);
+    const verdict = judged ? `De ${judged} publicaciones evaluables, <b>${alto}</b> funcionaron por encima del promedio de su cuenta (${fmt((alto / judged) * 100, 'int')} %) y <b>${bajo}</b> ${bajo === 1 ? 'quedó' : 'quedaron'} por debajo.` : 'Todavía no hay publicaciones con base suficiente para decir si funcionaron.';
+    const reach = sum(xs, (x) => x.m.reach), preach = sum(px, (x) => x.m.reach);
+    const inter = sum(xs, (x) => x.interactions), pinter = sum(px, (x) => x.interactions);
+    const com = sum(xs, (x) => x.m.comments), pcom = sum(px, (x) => x.m.comments);
+    const withCm = xs.filter((x) => x.cm && isNum(x.cm.comments_top));
+    const top = sum(withCm, (x) => x.cm.comments_top), ans = sum(withCm, (x) => x.cm.answered);
+    const pend = withCm.filter((x) => x.cm.unanswered > 0).length;
+    const cmBox = withCm.length ? (top ? `<div class="imc"><div class="imc-h"><b>${fmt(ans, 'int')} de ${fmt(top, 'int')}</b> comentarios respondidos <span class="${ans / top >= 0.8 ? 'up' : ans / top >= 0.4 ? '' : 'down'}">(${fmt((ans / top) * 100, 'int')} %)</span></div><div class="spl-bar"><i style="width:${(ans / top) * 100}%;background:#2F7D5B"></i><i style="width:${100 - (ans / top) * 100}%;background:#C2412D"></i></div><small class="muted">${fmt(top - ans, 'int')} sin respuesta en ${pend} ${pend === 1 ? 'publicación' : 'publicaciones'} · revisado ${fmtDate(withCm.map((x) => x.cm.checked_at).sort().pop().slice(0, 10))}</small></div>` : '<div class="imc"><small class="muted">Las publicaciones revisadas no tienen comentarios de personas.</small></div>')
+      : `<div class="imc"><small class="muted">${pk === 'instagram' ? (isNum(com) && com > 0 ? 'Respondidos: se calcula en la próxima sincronización automática (cada hora).' : 'Sin comentarios en el periodo.') : esc(NO_CM[pk] || 'Respuestas a comentarios no disponibles.')}</small></div>`;
+    const ranked = xs.filter((x) => isNum(x.idx) && x.perf !== 'reciente').sort((a, b) => b.idx - a.idx);
+    return `<div class="card dcard imp" style="--pc:${PLAT_COLOR[pk] || '#0F4495'}">
+      <div class="imp-h">${platBadge(pk)}<h3>${esc(PLATFORMS[pk])}</h3><span class="imp-n"><b>${xs.length}</b> ${xs.length === 1 ? 'publicación' : 'publicaciones'} ${dTxt(xs.length, px.length)}</span></div>
+      <div class="imp-bar">${seg.map(([n, col, l]) => `<i style="flex:${n};background:${col}" title="${l}: ${n}"></i>`).join('')}</div>
+      <div class="imp-leg">${seg.map(([n, col, l]) => `<span><i class="dot" style="background:${col}"></i>${l} <b>${n}</b></span>`).join('')}</div>
+      <p class="imp-v">${verdict}</p>
+      <div class="imp-nums">${num('Alcance', reach, preach)}${num('Interacciones', inter, pinter)}${num('Engagement', erOf(xs), erOf(px), 'pct2')}${num('Comentarios', com, pcom)}</div>
+      ${cmBox}
+      ${ranked.length >= 2 ? `<div class="imp-best"><div><h4>Lo que mejor funcionó</h4>${mini(ranked[0], true)}</div><div><h4>Lo que menos funcionó</h4>${mini(ranked[ranked.length - 1], false)}</div></div>` : ''}
+    </div>`;
+  }).join('');
+  const pendList = cur.filter((x) => x.cm && x.cm.unanswered > 0).sort((a, b) => b.cm.unanswered - a.cm.unanswered || (b.published_at > a.published_at ? 1 : -1)).slice(0, 8);
+  const pendCard = pendList.length ? `<div class="card dcard"><h3>Comentarios sin responder</h3><div class="dposts">${pendList.map((x) => { const a = accOf(x.account_id); return `<div class="dpost" data-post="${esc(x.id)}" role="button" tabindex="0">${thumb(x)}<div><div class="rank-title">${esc(x.title)}</div><div class="rank-sub">${platBadge(x.platform)} <span>${esc(a?.handle || '')}</span><span>· ${fmtDate(x.published_at)}</span>${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Abrir ↗</a>` : ''}</div></div><div class="rank-val"><span class="down">${x.cm.unanswered}</span><small>de ${x.cm.comments_top} sin responder</small></div></div>`; }).join('')}</div></div>` : '';
+  return `<div class="imp-grid">${cards}</div>${pendCard}
+    <p class="small muted dnote">"Funcionó" = alcance al menos 30 % sobre la mediana de la misma cuenta en los 180 días anteriores; "por debajo" = 30 % o más bajo. Indica asociación, no causa. Respondido = la cuenta contestó al comentario dentro de la publicación.</p>`;
+}
+
 function split(a, b, la, lb, ca, cb) {
   if (!isNum(a) || !isNum(b) || a + b <= 0) return '<p class="na-txt">No disponible</p>';
   const pa = (a / (a + b)) * 100;
@@ -226,9 +271,11 @@ export const dashboardView = {
 
       <div class="dkpis k7">${tile('Seguidores', fc.end, fp.end, 'int', sp('fol'))}${tile('Crecimiento neto', fc.net, fp.net, 'int', sp('net'), '#2F7D5B')}${tile('Alcance', c.reach, p.reach, 'int', sp('reach'))}${tile('Reproducciones', c.views, p.views, 'int', sp('views'), '#8E5BB5')}${tile('Interacciones', c.inter, p.inter, 'int', sp('inter'), '#E8561E')}${tile('Engagement', c.er, p.er, 'pct2', sp('er'), '#E8561E')}${tile('Publicaciones', c.n, p.n, 'int', sp('n'), '#5B8DD6')}</div>
 
-      <section class="dsec" id="dPub"><h2><i>1</i>Publicaciones</h2>${postsSection(ctx, cur)}</section>
+      <section class="dsec" id="dImp"><h2><i>1</i>Impacto por red</h2>${impactSection(ctx, cur, prev, D.accs)}</section>
 
-      <section class="dsec" id="dCom"><h2><i>2</i>Crecimiento de comunidad</h2>
+      <section class="dsec" id="dPub"><h2><i>2</i>Publicaciones</h2>${postsSection(ctx, cur)}</section>
+
+      <section class="dsec" id="dCom"><h2><i>3</i>Crecimiento de comunidad</h2>
         <div class="dkpis k4">${tile('Seguidores al cierre', fc.end, fp.end)}${tile('Ganados netos', fc.net, fp.net)}${tile('Crecimiento', fc.pct, fp.pct, 'pct')}${tile('Visitas al perfil', fc.visits, fp.visits)}</div>
         <div class="dgrid g21">${card('Seguidores por red · 12 meses', ms.some((m) => isNum(m.fol)) ? cv('dFol') : na('Importe seguidores mensuales para ver la curva.'))}${card('Ganados netos por mes', ms.some((m) => isNum(m.net)) ? cv('dNet') : na('Se necesitan dos fotos de seguidores seguidas.'))}</div>
         <div class="dgrid g2">${card('¿A quién llega? Seguidores vs no seguidores', isNum(sum(D.sc, (z) => z.reach_followers)) ? `<div class="dsplit">${split(sum(D.sc, (z) => z.reach_followers), sum(D.sc, (z) => z.reach_non_followers), 'Seguidores', 'No seguidores', '#0F4495', '#E8561E')}</div>` : na('Importe "Alcance seguidores" y "Alcance no seguidores" en el archivo de seguidores. Facebook no lo entrega.'))}
@@ -236,14 +283,14 @@ export const dashboardView = {
         ${accTable}
       </section>
 
-      <section class="dsec" id="dEng"><h2><i>3</i>Alcance y engagement</h2>
+      <section class="dsec" id="dEng"><h2><i>4</i>Alcance y engagement</h2>
         <div class="dgrid g21">${card('Alcance orgánico y pagado · 12 meses', ms.some((m) => isNum(m.paid)) ? cv('dPaid') : na('Importe "Alcance pagado" desde el Administrador de anuncios de Meta. Aplica a las cuentas con pauta (UTE oficial).'))}${card('Este periodo', paidK.n ? `<div class="dsplit">${split(paidK.org, paidK.paid, 'Orgánico', 'Pagado', '#2F7D5B', '#D97745')}</div><div class="dkpis k2" style="margin-top:10px">${tile('Reproducciones orgánicas', paidK.vOrg, null)}${tile('Reproducciones pagadas', paidK.vPaid, null)}</div>` : na('Sin dato de pauta en el periodo.'))}</div>
         <div class="dkpis k5">${tile('Engagement por alcance', c.er, p.er, 'pct2')}${tile('Comentarios', c.comments, p.comments)}${tile('Compartidos y envíos', c.shares, p.shares)}${tile('Guardados', c.saves, p.saves)}${tile('Segundos vistos por video', c.watch, p.watch, 'sec')}</div>
         <div class="dgrid g21">${card('Engagement e interacciones · 12 meses', cv('dEr'))}${card('De qué está hecho', isNum(c.inter) ? cv('dMix', 'sm') : na('Sin interacciones en el periodo.'))}</div>
         <div class="dgrid g2">${card('Engagement por red', cv('dErPlat', 'sm'))}${card('Engagement por formato', cv('dErFmt', 'sm'))}</div>
       </section>
 
-      <section class="dsec" id="dCon"><h2><i>4</i>¿Qué contenido gusta más?</h2>
+      <section class="dsec" id="dCon"><h2><i>5</i>¿Qué contenido gusta más?</h2>
         <div class="dgrid g2">${card('¿Qué formato rinde más? ', fmts.length ? cv('dFmt', 'sm') : na('Sin publicaciones.'))}${card('Qué se publicó · 12 meses', cv('dProd', 'sm'))}</div>
         <div class="dgrid g2">${card('Lo que más funcionó', postList(ranked.slice(0, 5)))}${card('Lo que menos funcionó', postList(ranked.slice(-3).reverse()))}</div>
         <div class="dgrid g2">${card('¿Qué temática rinde más? ', topics.length ? cv('dTop', 'sm') : na('Agregue la columna "Tema" al importar o etiquete el tema.'))}${card('Las que más seguidores trajeron', followTop.length ? `<div class="dposts">${followTop.map((x) => `<div class="dpost" data-post="${esc(x.id)}" role="button" tabindex="0">${thumb(x)}<div><div class="rank-title">${esc(x.title)}</div><div class="rank-sub">${platBadge(x.platform)} <span>${fmtDate(x.published_at)}</span></div></div><div class="rank-val"><span class="up">+${fmt(x.m.follows, 'int')}</span><small>seguidores</small></div></div>`).join('')}</div>` : na('Instagram lo entrega por publicación (API o columna "Nuevos seguidores"). Facebook y TikTok no.'))}</div>
@@ -256,17 +303,17 @@ export const dashboardView = {
         </tbody></table></div></div>
       </section>
 
-      <section class="dsec" id="dAud"><h2><i>5</i>Audiencia: dónde está y quién es</h2>
+      <section class="dsec" id="dAud"><h2><i>6</i>Audiencia: dónde está y quién es</h2>
         ${[A.city, A.age, A.hour, A.day, A.gen, A.country].every((x) => !x?.rows?.length) ? '<div class="card dempty"><b>Todavía no hay datos de audiencia.</b> Descargue de Meta Business Suite › Estadísticas › Audiencia las ciudades, edades y género, cópielos en la plantilla "Audiencias" e impórtela. TikTok no entrega estos datos por cuenta.</div>' : audBody}
       </section>
 
-      <section class="dsec" id="dFun"><h2><i>6</i>Embudo: para qué sirvió cada publicación</h2>
+      <section class="dsec" id="dFun"><h2><i>7</i>Embudo: para qué sirvió cada publicación</h2>
         ${unl ? `<p class="small muted dnote">${unl} de ${cur.length} publicaciones sin etapa. <a href="#etiquetar">Etiquetar →</a></p>` : ''}
         <div class="dfun">${fun.map((r) => `<div class="dfs" style="--c:${FUNNEL_COLOR[r.st]}"><span>${FUNNEL[r.st]}</span><b>${r.n}</b><small>publicaciones</small>
           <dl>${r.st === 'reconocimiento' ? `<dt>Alcance por post</dt><dd>${isNum(r.reach) ? fmt(r.reach, 'int') : '—'}</dd>` : r.st === 'consideracion' ? `<dt>Guardados por post</dt><dd>${isNum(r.saves) ? fmt(r.saves, 'int') : '—'}</dd><dt>Compartidos por post</dt><dd>${isNum(r.shares) ? fmt(r.shares, 'int') : '—'}</dd>` : r.st === 'conversion' ? `<dt>Clics</dt><dd>${isNum(r.clicks) ? fmt(r.clicks, 'int') : '—'}</dd><dt>Leads</dt><dd>${isNum(r.leads) ? fmt(r.leads, 'int') : '—'}</dd>` : `<dt>Engagement</dt><dd>${isNum(r.er) ? fmt(r.er, 'pct2') : '—'}</dd>`}</dl></div>`).join('')}</div>
         <div class="dgrid g2" style="margin-top:14px">${card('Conversión', `<div class="dkpis k2">${tile('Clics', c.clicks, p.clicks)}${tile('Leads', c.leads, p.leads)}</div>`)}${card('Ritmo', `<div class="dkpis k2">${tile('Publicaciones', c.n, p.n)}${tile('Cuentas activas', new Set(cur.map((x) => x.account_id)).size, new Set(prev.map((x) => x.account_id)).size)}</div>`)}</div>
       </section>
-      <section class="dsec" id="dEvo"><h2><i>7</i>Evolución mensual</h2>${evoTable(ms)}</section>
+      <section class="dsec" id="dEvo"><h2><i>8</i>Evolución mensual</h2>${evoTable(ms)}</section>
       <p class="small muted">Engagement = interacciones ÷ alcance. "vs su promedio" compara el alcance con el de las publicaciones de la misma cuenta en los 180 días anteriores (mediana).</p>`;
   },
   after(el, ctx) {

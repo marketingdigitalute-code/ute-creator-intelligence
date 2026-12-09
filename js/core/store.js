@@ -7,7 +7,7 @@
 import { CONFIG } from '../config.js';
 
 export const COLLECTIONS = ['units', 'creators', 'creator_assignments', 'accounts', 'posts', 'post_metrics',
-  'account_snapshots', 'audiences', 'campaigns', 'imports', 'sync_runs'];
+  'account_snapshots', 'audiences', 'campaigns', 'imports', 'sync_runs', 'post_comment_stats'];
 const TABLE = { accounts: 'social_accounts' }; // nombre de tabla en Supabase
 const tableOf = (c) => TABLE[c] || c;
 
@@ -53,7 +53,7 @@ class SupabaseAdapter {
       // paginación explícita: Supabase limita a 1000 filas por consulta
       for (;;) {
         const { data, error } = await this.sb.from(tableOf(c)).select('*').range(from, from + size - 1);
-        if (error) { if (c === 'sync_runs') break; throw new Error(`${c}: ${error.message}`); }
+        if (error) { if (c === 'sync_runs' || c === 'post_comment_stats') break; throw new Error(`${c}: ${error.message}`); }
         rows.push(...data); if (data.length < size) break; from += size;
       }
       out[c] = rows;
