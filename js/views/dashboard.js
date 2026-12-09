@@ -54,7 +54,15 @@ function compute(ctx) {
     return { ...mo, xs, n: xs.length, reach: sum(xs, (x) => x.m.reach), views: sum(xs, (x) => x.m.views), inter: sum(xs, (x) => x.interactions), er: erOf(xs), shares: sum(xs, (x) => x.m.shares), saves: sum(xs, (x) => x.m.saves), comments: sum(xs, (x) => x.m.comments), visits: sum(inMo, (z) => z.profile_visits), reachMed: med(xs, (x) => x.m.reach), idxMed: med(xs, (x) => x.idx), paid: paidXs.length ? sum(paidXs, (x) => x.m.reach_paid) : null, organic: paidXs.length ? sum(paidXs, (x) => x.m.reach - x.m.reach_paid) : null, watch: med(xs, (x) => x.m.avg_watch_s), fp, fol: tot, net };
   });
   const snapIn = (p) => accs.flatMap((a) => (snaps.get(a.id) || []).filter((z) => z.date >= p.from && z.date <= p.to));
-  return { s, all, accs, ids, cur, prev, gCur, fc: fol(gCur), fp: fol(gPrev), ms: byMonth, sc: snapIn(ctx.p), sp: snapIn(ctx.prev) };
+  // Seguidores vs periodo anterior: solo cuentas con dato en AMBOS periodos (si una cuenta no tenía foto antes, no infla la variación).
+  const fc = fol(gCur), fp = fol(gPrev);
+  const pairs = gCur.map((r, i) => [r.end, gPrev[i]?.end]).filter(([a, b]) => isNum(a) && isNum(b));
+  const curB = sum(pairs, (x) => x[0]), prevB = sum(pairs, (x) => x[1]);
+  const netOf = (r) => (isNum(r.start) && isNum(r.end) ? r.end - r.start : r.net);
+  // Neto: solo se compara si todas las cuentas con dato ahora también lo tenían antes; si no, la variación sería engañosa.
+  fp.netCmp = gCur.every((r, i) => !isNum(netOf(r)) || isNum(netOf(gPrev[i] || {}))) ? fp.net : null;
+  fp.endCmp = isNum(fc.end) && curB && isNum(prevB) ? fc.end * (prevB / curB) : null;
+  return { s, all, accs, ids, cur, prev, gCur, fc, fp, ms: byMonth, sc: snapIn(ctx.p), sp: snapIn(ctx.prev) };
 }
 
 function audience(s, accs, gCur) {
@@ -314,14 +322,14 @@ export const dashboardView = {
       </div>
       <nav class="dnav">${SECTIONS.map(([id, l], i) => `<button data-dgo="${id}"><i>${i + 1}</i>${l}</button>`).join('')}</nav>
 
-      <div class="dkpis k7">${tile('Seguidores', fc.end, fp.end, 'int', sp('fol'))}${tile('Crecimiento neto', fc.net, fp.net, 'int', sp('net'), '#2F7D5B')}${tile('Alcance', c.reach, p.reach, 'int', sp('reach'))}${tile('Reproducciones', c.views, p.views, 'int', sp('views'), '#8E5BB5')}${tile('Interacciones', c.inter, p.inter, 'int', sp('inter'), '#E8561E')}${tile('Engagement', c.er, p.er, 'pct2', sp('er'), '#E8561E')}${tile('Publicaciones', c.n, p.n, 'int', sp('n'), '#5B8DD6')}</div>
+      <div class="dkpis k7">${tile('Seguidores', fc.end, fp.endCmp, 'int', sp('fol'))}${tile('Crecimiento neto', fc.net, fp.netCmp, 'int', sp('net'), '#2F7D5B')}${tile('Alcance', c.reach, p.reach, 'int', sp('reach'))}${tile('Reproducciones', c.views, p.views, 'int', sp('views'), '#8E5BB5')}${tile('Interacciones', c.inter, p.inter, 'int', sp('inter'), '#E8561E')}${tile('Engagement', c.er, p.er, 'pct2', sp('er'), '#E8561E')}${tile('Publicaciones', c.n, p.n, 'int', sp('n'), '#5B8DD6')}</div>
 
       <section class="dsec" id="dImp"><h2><i>1</i>Impacto por red</h2>${followersBlock(ctx, D)}${impactSection(ctx, cur, prev, D.accs)}</section>
 
       <section class="dsec" id="dPub"><h2><i>2</i>Publicaciones</h2>${postsSection(ctx, cur)}</section>
 
       <section class="dsec" id="dCom"><h2><i>3</i>Crecimiento de comunidad</h2>
-        <div class="dkpis k4">${tile('Seguidores al cierre', fc.end, fp.end)}${tile('Ganados netos', fc.net, fp.net)}${tile('Crecimiento', fc.pct, fp.pct, 'pct')}${tile('Visitas al perfil', fc.visits, fp.visits)}</div>
+        <div class="dkpis k4">${tile('Seguidores al cierre', fc.end, fp.endCmp)}${tile('Ganados netos', fc.net, fp.netCmp)}${tile('Crecimiento', fc.pct, fp.pct, 'pct')}${tile('Visitas al perfil', fc.visits, fp.visits)}</div>
         <div class="dgrid g21">${card('Seguidores por red · 12 meses', ms.some((m) => isNum(m.fol)) ? cv('dFol') : na('Importe seguidores mensuales para ver la curva.'))}${card('Ganados netos por mes', ms.some((m) => isNum(m.net)) ? cv('dNet') : na('Se necesitan dos fotos de seguidores seguidas.'))}</div>
         <div class="dgrid g2">${card('¿A quién llega? Seguidores vs no seguidores', isNum(sum(D.sc, (z) => z.reach_followers)) ? `<div class="dsplit">${split(sum(D.sc, (z) => z.reach_followers), sum(D.sc, (z) => z.reach_non_followers), 'Seguidores', 'No seguidores', '#0F4495', '#E8561E')}</div>` : na('Importe "Alcance seguidores" y "Alcance no seguidores" en el archivo de seguidores. Facebook no lo entrega.'))}
           ${card('Clics y contacto', `<div class="dkpis k3">${tile('Clics al sitio web', sum(D.sc, (z) => z.website_clicks), sum(D.sp, (z) => z.website_clicks))}${tile('Botones de contacto', sum(D.sc, (z) => z.contact_clicks), sum(D.sp, (z) => z.contact_clicks))}${tile('Clics en publicaciones', c.clicks, p.clicks)}</div>`)}</div>
@@ -427,7 +435,7 @@ export const execSummary = {
     }).filter((r) => isNum(r.fol) || r.n).sort((a, b) => (b.fol ?? 0) - (a.fol ?? 0));
     const chg = (v, pv) => { const d = dl(v, pv); return isNum(d) ? `<span class="pill-d ${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '▲' : '▼'} ${fmt(Math.abs(d), 'dec')} %</span>` : ''; };
     return `<div class="page-head"><div><h1>Resumen ejecutivo</h1></div></div>
-      <div class="dkpis k4 exk">${tile('Seguidores', fc.end, fp.end, 'int', sp('fol'))}${tile('Seguidores ganados', fc.net, fp.net, 'int', sp('net'), '#2F7D5B')}${tile('Alcance', sum(cur, (x) => x.m.reach), sum(prev, (x) => x.m.reach), 'int', sp('reach'))}${tile('Engagement', er(cur), er(prev), 'pct2', sp('er'), '#E8561E')}</div>
+      <div class="dkpis k4 exk">${tile('Seguidores', fc.end, fp.endCmp, 'int', sp('fol'))}${tile('Seguidores ganados', fc.net, fp.netCmp, 'int', sp('net'), '#2F7D5B')}${tile('Alcance', sum(cur, (x) => x.m.reach), sum(prev, (x) => x.m.reach), 'int', sp('reach'))}${tile('Engagement', er(cur), er(prev), 'pct2', sp('er'), '#E8561E')}</div>
       <div class="dkpis k4 exk" style="margin-top:14px">${tile('Reproducciones', sum(cur, (x) => x.m.views), sum(prev, (x) => x.m.views), 'int', sp('views'), '#8E5BB5')}${tile('Interacciones', sum(cur, (x) => x.interactions), sum(prev, (x) => x.interactions), 'int', sp('inter'), '#E8561E')}${tile('Publicaciones', cur.length, prev.length, 'int', sp('n'), '#5B8DD6')}${tile('Visitas al perfil', fc.visits, fp.visits, 'int', sp('visits'))}</div>
       <section class="dsec"><h2>Cómo evolucionó · 12 meses</h2>
         <div class="dgrid g2">${[['xFol', 'Seguidores'], ['xReach', 'Alcance'], ['xInter', 'Interacciones'], ['xEr', 'Engagement']].map(([id, t]) => `<div class="card dcard"><h3>${t}</h3><div class="chart sm"><canvas id="${id}"></canvas></div></div>`).join('')}</div>
