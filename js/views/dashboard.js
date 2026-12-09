@@ -225,8 +225,17 @@ function followersBlock(ctx, D) {
     ${rows.sort((x, y) => (y.now ?? -1) - (x.now ?? -1)).map((r) => `<tr data-dacc="${esc(r.a.id)}" role="button" tabindex="0"><td>${platBadge(r.a.platform)} <b>${esc(r.a.handle)}</b></td><td class="r">${isNum(r.now) ? fmt(r.now, 'int') : '—'}</td><td class="r up">${isNum(r.gained) ? (r.gained ? '+' + fmt(r.gained, 'int') : '0') : '—'}</td><td class="r down">${isNum(r.lost) ? (r.lost ? '−' + fmt(r.lost, 'int') : '0') : '—'}</td><td class="r"><b>${sg(r.net)}</b></td><td class="r">${sg(r.prevNet)}</td></tr>`).join('')}
   </tbody></table></div></details>`;
   const hasDaily = D.accs.some((a) => (snaps.get(a.id) || []).some((z) => z.date >= ctx.p.from && z.date <= ctx.p.to && (isNum(z.gained) || isNum(z.lost))));
+  // Días en que más creció (ganados − perdidos) y qué se publicó ese día o el anterior en esas mismas cuentas.
+  const dayNet = new Map();
+  for (const a of D.accs) for (const z of snaps.get(a.id) || []) if (z.date >= ctx.p.from && z.date <= ctx.p.to && isNum(z.gained)) { const r = dayNet.get(z.date) || { d: z.date, net: 0, gained: 0, accs: new Set() }; r.gained += z.gained; r.net += z.gained - (z.lost || 0); if (z.gained > 0) r.accs.add(a.id); dayNet.set(z.date, r); }
+  const peaks = [...dayNet.values()].filter((r) => r.gained > 0).sort((x, y) => y.gained - x.gained).slice(0, 5);
+  const prevDay = (d) => new Date(Date.parse(d + 'T12:00:00') - 864e5).toISOString().slice(0, 10);
+  const peakRows = peaks.map((r) => { const ps = D.cur.filter((x) => r.accs.has(x.account_id) && (x.published_at === r.d || x.published_at === prevDay(r.d))).sort((x, y) => (y.m.follows ?? -1) - (x.m.follows ?? -1) || (y.m.reach ?? -1) - (x.m.reach ?? -1)).slice(0, 3);
+    return `<div class="pk-row"><div class="pk-d"><b>${DOWL[dowOf(r.d)]} ${fmtD(r.d)}</b><span class="up">+${fmt(r.gained, 'int')} ganados</span><small class="muted">neto ${r.net >= 0 ? '+' : ''}${fmt(r.net, 'int')}</small></div>
+      <div class="pk-p">${ps.length ? ps.map((x) => `<div class="dpost" data-post="${esc(x.id)}" role="button" tabindex="0">${thumb(x)}<div><div class="rank-title">${esc(x.title)}</div><div class="rank-sub">${platBadge(x.platform)} <span>${esc(s.accounts.find((a) => a.id === x.account_id)?.handle || '')}</span><span>· ${x.published_at === r.d ? 'ese día' : 'el día anterior'}</span></div></div><div class="rank-val">${isNum(x.m.follows) ? `<span class="up">+${fmt(x.m.follows, 'int')}</span><small>seguidores por este post</small>` : `<small>${isNum(x.m.reach) ? fmt(x.m.reach, 'int') + ' alcance' : ''}</small>`}</div></div>`).join('') : '<p class="small muted">No hubo publicaciones ese día ni el anterior en esas cuentas: el aumento vino de otra fuente (pauta, historias, menciones, búsqueda…).</p>'}</div></div>`; }).join('');
+  const peaksCard = peaks.length ? `<h4 class="fol-sub">¿Cuándo crecieron y qué se publicó?</h4><div class="pk">${peakRows}</div><p class="small muted">"Seguidores por este post" lo mide Instagram para cada publicación. Coincidir en fecha no prueba que un post haya causado el aumento.</p>` : '';
   return `<div class="card dcard fol"><h3>Seguidores: cuántos hay y cuánto crecieron</h3><div class="fol-grid">${cards}</div>
-    ${hasDaily ? `<h4 class="fol-sub">Ganados y perdidos por día</h4>${cv('dFolDay', 'sm')}` : ''}${table}
+    ${hasDaily ? `<h4 class="fol-sub">Ganados y perdidos por día</h4>${cv('dFolDay', 'sm')}` : ''}${peaksCard}${table}
     <p class="small muted dnote">Neto = seguidores al final − al inicio del periodo cuando hay ambas fotos; si no, ganados − perdidos. El periodo anterior tiene la misma duración. Un periodo sin historial muestra "—", no cero.</p></div>`;
 }
 
