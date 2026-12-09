@@ -25,7 +25,12 @@ export const UNIT_TYPES = { institucional: 'Institucional UTE', facultad: 'Facul
 export function enrichPosts(state) {
   const latest = latestByPost(state.post_metrics);
   const accById = new Map(state.accounts.map((a) => [a.id, a]));
-  const cstats = new Map((state.post_comment_stats || []).map((r) => [r.post_id, r]));
+  const handled = new Map(); for (const h of [...(state.comment_handling || [])].sort((a, b) => (a.at > b.at ? 1 : -1))) handled.set(h.post_id, h);
+  // Estado de comentarios: respondido (la cuenta contestó todo), gestionado (alguien lo marcó y no llegó nada nuevo después) o pendiente.
+  const cstats = new Map((state.post_comment_stats || []).map((r) => { const h = handled.get(r.post_id);
+    const isHandled = !!h && h.action === 'gestionado' && (!r.last_comment_at || r.last_comment_at <= h.at);
+    const status = r.unanswered === null || r.unanswered === undefined ? 'desconocido' : r.unanswered === 0 ? 'respondido' : isHandled ? 'gestionado' : 'pendiente';
+    return [r.post_id, { ...r, status, handling: h || null }]; }));
   const out = state.posts.map((p) => {
     const m = latest.get(p.id) || {};
     const it = interactionsOf(m);

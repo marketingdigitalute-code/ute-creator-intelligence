@@ -24,7 +24,7 @@ function buildCtx() {
   const ref = lp ? (ld && ld > lp ? (ld < eom(lp) ? ld : eom(lp)) : lp) : ld || ymd(new Date());
   const f = app.filters;
   const p = resolvePeriod(f.preset, ref, f.custom || { from: ref.slice(0, 8) + '01', to: ref });
-  return { state: s, f, p, prev: previousPeriod(p), ref, enriched: app.enrichedCache, local: app.local, rerender: render, go,
+  return { state: s, f, p, prev: previousPeriod(p), ref, enriched: app.enrichedCache, local: app.local, rerender: render, go, fresh: () => buildCtx(),
     setFilter: (k, v) => { app.filters[k] = v; saveFilters(); render(); } };
 }
 

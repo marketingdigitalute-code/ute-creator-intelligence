@@ -1117,3 +1117,11 @@ select option, select optgroup { background: #fff !important; color: #292929 !im
 .banner.alertc { background: #FDF0EC; border-color: #F0C6B8; color: #7A2414; align-items: center; }
 .banner.alertc > div { flex: 1; }
 .al-go { display: inline-block; margin-top: 4px; font-size: 12px; font-weight: 600; color: #C2412D; text-decoration: none; } .al-go:hover { text-decoration: underline; }
+.al-tabs { margin: 0 0 10px; }
+.al-acts { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 4px; flex-wrap: wrap; }
+.al-acts .al-go { margin-top: 0; }
+.al-btn { white-space: nowrap; }
+/* Cifras clicables: llevan a las publicaciones que las forman */
+.drill { cursor: pointer; transition: box-shadow .15s, transform .15s; }
+.drill:hover { box-shadow: 0 0 0 2px rgba(15,68,149,.25); }
+.dt.drill > span::after, .imn.drill > span::after { content: ' ›'; color: var(--ink2); }

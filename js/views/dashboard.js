@@ -6,6 +6,8 @@ import { median, accountGrowth, snapshotAtOrBefore } from '../core/metrics.js';
 import { filterPosts, snapsByAccount, PLATFORMS, FORMATS, FORMAT_COLOR, FUNNEL, FUNNEL_COLOR } from '../core/analytics.js';
 import { bindPostClicks } from './shared.js';
 import { topTriple } from './tops.js';
+import { drillAttr, bindDrills } from './drill.js';
+let DRILL_POSTS = [], DRILL_PERIOD = '';
 
 const ALL = { platform: 'all', unit: 'all', creator: 'all', format: 'all', funnel: 'all' };
 const sum = (xs, f) => { const v = xs.map(f).filter(isNum); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
@@ -74,7 +76,7 @@ const dl = (v, pv) => (isNum(v) && isNum(pv) && pv ? ((v - pv) / Math.abs(pv)) *
 function tile(label, v, pv, kind = 'int', spark = null, color = '#0F4495', suf = '') {
   if (!isNum(v)) return '';
   const d = dl(v, pv);
-  return `<div class="dt"><span>${label}</span><b>${isNum(v) ? fmt(v, kind) + suf : '<span class="na">No disponible</span>'}</b>
+  return `<div class="dt${drillAttr(label) ? ' drill' : ''}"${drillAttr(label)}><span>${label}</span><b>${isNum(v) ? fmt(v, kind) + suf : '<span class="na">No disponible</span>'}</b>
     <small class="${isNum(d) ? (d >= 0 ? 'up' : 'down') : 'muted'}">${isNum(d) ? `${d >= 0 ? '▲' : '▼'} ${fmt(Math.abs(d), 'dec')} %` : '—'}</small>
     ${spark && spark.filter(isNum).length > 1 ? `<div class="dspark"><canvas data-spark='${esc(JSON.stringify({ values: spark, color }))}'></canvas></div>` : ''}</div>`;
 }
@@ -156,14 +158,14 @@ function postsSection(ctx, cur) {
 
 // Impacto por red: qué se publicó, si funcionó frente al promedio de la propia cuenta, qué alcance e interacciones logró
 // y si se respondieron los comentarios. Sin dato = se dice por qué, no se rellena.
-const NO_CM = { facebook: 'Facebook: falta el permiso pages_read_user_content para leer comentarios y respuestas.', tiktok: 'TikTok: la API no entrega respuestas a comentarios.', youtube: 'YouTube: no conectado por API.', linkedin: 'LinkedIn: no conectado por API.' };
+const NO_CM = { facebook: 'Facebook: las respuestas a comentarios se revisan desde el 9 dic 2026; aparecen tras la próxima sincronización.', tiktok: 'TikTok: la API no entrega respuestas a comentarios.', youtube: 'YouTube: no conectado por API.', linkedin: 'LinkedIn: no conectado por API.' };
 function impactSection(ctx, cur, prev, accs) {
   const s = ctx.state;
   const plats = Object.keys(PLATFORMS).filter((pk) => cur.some((x) => x.platform === pk) || prev.some((x) => x.platform === pk) || accs.some((a) => a.platform === pk));
   if (!plats.length) return '<div class="card muted">No hay publicaciones en este periodo.</div>';
   const accOf = (id) => s.accounts.find((a) => a.id === id);
   const dTxt = (v, pv) => { const d = dl(v, pv); return isNum(d) ? `<small class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '▲' : '▼'} ${fmt(Math.abs(d), 'int')} % vs periodo anterior</small>` : '<small class="muted">sin comparación</small>'; };
-  const num = (l, v, pv, kind = 'int') => `<div class="imn"><span>${l}</span><b>${isNum(v) ? fmt(v, kind) : '<span class="na">No disponible</span>'}</b>${isNum(v) ? dTxt(v, pv) : ''}</div>`;
+  const num = (l, v, pv, kind = 'int', pk = '') => `<div class="imn${drillAttr(l) ? ' drill' : ''}"${drillAttr(l, pk)}><span>${l}</span><b>${isNum(v) ? fmt(v, kind) : '<span class="na">No disponible</span>'}</b>${isNum(v) ? dTxt(v, pv) : ''}</div>`;
   const mini = (x, good) => { const a = accOf(x.account_id); return `<div class="dpost" data-post="${esc(x.id)}" role="button" tabindex="0">${thumb(x)}<div><div class="rank-title">${esc(x.title)}</div><div class="rank-sub"><span>${esc(a?.handle || '')}</span><span>· ${esc(FORMATS[x.format] || '')}</span><span>· ${fmtDate(x.published_at)}</span></div></div><div class="rank-val"><span class="${good ? 'up' : 'down'}">${vsTxt(x.idx)}</span><small>${isNum(x.m.reach) ? fmt(x.m.reach, 'int') + ' alcance' : ''}</small></div></div>`; };
   const cards = plats.map((pk) => {
     const xs = cur.filter((x) => x.platform === pk), px = prev.filter((x) => x.platform === pk);
@@ -180,8 +182,8 @@ function impactSection(ctx, cur, prev, accs) {
     const cmAll = xs.filter((x) => x.cm && isNum(x.cm.comments_top));
     const withCm = cmAll.filter((x) => isNum(x.cm.answered));
     const top = sum(withCm, (x) => x.cm.comments_top), ans = sum(withCm, (x) => x.cm.answered);
-    const pend = withCm.filter((x) => x.cm.unanswered > 0).length;
-    const cmBox = withCm.length ? (top ? `<div class="imc"><div class="imc-h"><b>${fmt(ans, 'int')} de ${fmt(top, 'int')}</b> comentarios respondidos <span class="${ans / top >= 0.8 ? 'up' : ans / top >= 0.4 ? '' : 'down'}">(${fmt((ans / top) * 100, 'int')} %)</span></div><div class="spl-bar"><i style="width:${(ans / top) * 100}%;background:#2F7D5B"></i><i style="width:${100 - (ans / top) * 100}%;background:#C2412D"></i></div><small class="muted">${fmt(top - ans, 'int')} sin respuesta en ${pend} ${pend === 1 ? 'publicación' : 'publicaciones'} · revisado ${fmtDate(withCm.map((x) => x.cm.checked_at).sort().pop().slice(0, 10))}</small></div>` : '<div class="imc"><small class="muted">Las publicaciones revisadas no tienen comentarios de personas.</small></div>')
+    const pend = withCm.filter((x) => x.cm.status === 'pendiente').length, gest = withCm.filter((x) => x.cm.status === 'gestionado').length;
+    const cmBox = withCm.length ? (top ? `<div class="imc"><div class="imc-h"><b>${fmt(ans, 'int')} de ${fmt(top, 'int')}</b> comentarios respondidos <span class="${ans / top >= 0.8 ? 'up' : ans / top >= 0.4 ? '' : 'down'}">(${fmt((ans / top) * 100, 'int')} %)</span></div><div class="spl-bar"><i style="width:${(ans / top) * 100}%;background:#2F7D5B"></i><i style="width:${100 - (ans / top) * 100}%;background:#C2412D"></i></div><small class="muted">${fmt(top - ans, 'int')} sin respuesta en ${pend} ${pend === 1 ? 'publicación' : 'publicaciones'}${gest ? ` · ${gest} gestionadas a mano` : ''} · <a href="#" data-open-alerts onclick="event.preventDefault()">ver y gestionar</a> · revisado ${fmtDate(withCm.map((x) => x.cm.checked_at).sort().pop().slice(0, 10))}</small></div>` : '<div class="imc"><small class="muted">Las publicaciones revisadas no tienen comentarios de personas.</small></div>')
       : cmAll.length ? `<div class="imc"><div class="imc-h"><b>${fmt(sum(cmAll, (x) => x.cm.comments_top), 'int')}</b> comentarios de personas en ${cmAll.length} ${cmAll.length === 1 ? 'publicación' : 'publicaciones'}</div><small class="muted">¿Se respondieron? <b>No disponible</b>: Meta solo dice quién respondió si el token tiene el permiso instagram_manage_comments.</small></div>`
       : `<div class="imc"><small class="muted">${pk === 'instagram' ? (isNum(com) && com > 0 ? 'Respondidos: se calcula en la próxima sincronización automática (cada hora).' : 'Sin comentarios en el periodo.') : esc(NO_CM[pk] || 'Respuestas a comentarios no disponibles.')}</small></div>`;
     const ranked = xs.filter((x) => isNum(x.idx) && x.perf !== 'reciente').sort((a, b) => b.idx - a.idx);
@@ -190,13 +192,13 @@ function impactSection(ctx, cur, prev, accs) {
       <div class="imp-bar">${seg.map(([n, col, l]) => `<i style="flex:${n};background:${col}" title="${l}: ${n}"></i>`).join('')}</div>
       <div class="imp-leg">${seg.map(([n, col, l]) => `<span><i class="dot" style="background:${col}"></i>${l} <b>${n}</b></span>`).join('')}</div>
       <p class="imp-v">${verdict}</p>
-      <div class="imp-nums">${num('Alcance', reach, preach)}${num('Interacciones', inter, pinter)}${num('Engagement', erOf(xs), erOf(px), 'pct2')}${num('Comentarios', com, pcom)}</div>
+      <div class="imp-nums">${num('Alcance', reach, preach, 'int', pk)}${num('Interacciones', inter, pinter, 'int', pk)}${num('Engagement', erOf(xs), erOf(px), 'pct2', pk)}${num('Comentarios', com, pcom, 'int', pk)}</div>
       ${cmBox}
       ${ranked.length >= 2 ? `<div class="imp-best"><div><h4>Lo que mejor funcionó</h4>${mini(ranked[0], true)}</div><div><h4>Lo que menos funcionó</h4>${mini(ranked[ranked.length - 1], false)}</div></div>` : ''}
     </div>`;
   }).join('');
-  const pendList = cur.filter((x) => x.cm && x.cm.unanswered > 0).sort((a, b) => b.cm.unanswered - a.cm.unanswered || (b.published_at > a.published_at ? 1 : -1)).slice(0, 8);
-  const pendCard = pendList.length ? `<div class="card dcard"><h3>Comentarios sin responder</h3><div class="dposts">${pendList.map((x) => { const a = accOf(x.account_id); return `<div class="dpost" data-post="${esc(x.id)}" role="button" tabindex="0">${thumb(x)}<div><div class="rank-title">${esc(x.title)}</div><div class="rank-sub">${platBadge(x.platform)} <span>${esc(a?.handle || '')}</span><span>· ${fmtDate(x.published_at)}</span>${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Abrir ↗</a>` : ''}</div></div><div class="rank-val"><span class="down">${x.cm.unanswered}</span><small>de ${x.cm.comments_top} sin responder</small></div></div>`; }).join('')}</div></div>` : '';
+  const pendList = cur.filter((x) => x.cm && x.cm.status === 'pendiente').sort((a, b) => b.cm.unanswered - a.cm.unanswered || (b.published_at > a.published_at ? 1 : -1)).slice(0, 8);
+  const pendCard = pendList.length ? `<div class="card dcard"><h3>Comentarios sin gestionar <a class="small" href="#" data-open-alerts onclick="event.preventDefault()">ver todos y gestionar →</a></h3><div class="dposts">${pendList.map((x) => { const a = accOf(x.account_id); return `<div class="dpost" data-post="${esc(x.id)}" role="button" tabindex="0">${thumb(x)}<div><div class="rank-title">${esc(x.title)}</div><div class="rank-sub">${platBadge(x.platform)} <span>${esc(a?.handle || '')}</span><span>· ${fmtDate(x.published_at)}</span>${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Abrir ↗</a>` : ''}</div></div><div class="rank-val"><span class="down">${x.cm.unanswered}</span><small>de ${x.cm.comments_top} sin responder</small></div></div>`; }).join('')}</div></div>` : '';
   return `<div class="imp-grid">${cards}</div>${topTriple(ctx, cur)}${pendCard}
     <p class="small muted dnote">"Funcionó" = alcance al menos 30 % sobre la mediana de la misma cuenta en los 180 días anteriores; "por debajo" = 30 % o más bajo. Indica asociación, no causa. Respondido = la cuenta contestó al comentario dentro de la publicación.</p>`;
 }
@@ -263,7 +265,7 @@ export const dashboardView = {
     const L = ctx.local; L.dPlat ??= 'all'; L.dWho ??= 'all'; L.dAcc ??= null;
     if (L.dWho !== 'all' && !ctx.state.units.some((u) => u.id === L.dWho)) L.dWho = 'all';
     if (!ctx.state.posts.length && !ctx.state.account_snapshots.length) return `<div class="page-head"><div><h1>Dashboard</h1></div></div><div class="card empty"><h3>Aún no hay datos</h3><p>Cargue datos desde el Inicio.</p><a class="btn primary" href="#inicio">Cargar datos</a></div>`;
-    const D = compute(ctx); const { s, cur, prev, fc, fp, ms } = D;
+    const D = compute(ctx); const { s, cur, prev, fc, fp, ms } = D; DRILL_POSTS = cur; DRILL_PERIOD = `${fmtDate(ctx.p.from)} – ${fmtDate(ctx.p.to)}`;
     if (L.dAcc && !D.accs.length) { L.dAcc = null; return dashboardView.render(ctx); }
     const acc = L.dAcc ? D.accs[0] : null;
     const uName = (u) => u.name.replace(' (DEMO)', '').replace(/^Fac\. /, 'Facultad de ').replace('Institucional UTE', 'UTE oficial');
@@ -361,7 +363,7 @@ export const dashboardView = {
   },
   after(el, ctx) {
     const L = ctx.local;
-    mountSparks(el); bindPostClicks(el, ctx);
+    mountSparks(el); bindPostClicks(el, ctx); bindDrills(el, ctx, () => DRILL_POSTS, DRILL_PERIOD);
     el.querySelector('#dWho')?.addEventListener('change', (e) => { L.dWho = e.target.value; L.dAcc = null; ctx.rerender(); });
     el.querySelector('#dPlat')?.addEventListener('change', (e) => { L.dPlat = e.target.value; L.dAcc = null; ctx.rerender(); });
     el.querySelector('#dReset')?.addEventListener('click', () => { L.dWho = 'all'; L.dPlat = 'all'; L.dAcc = null; ctx.rerender(); });
@@ -413,7 +415,7 @@ export const execSummary = {
   render(ctx) {
     if (!ctx.state.posts.length && !ctx.state.account_snapshots.length) return `<div class="page-head"><div><h1>Resumen ejecutivo</h1></div></div><div class="card empty"><h3>Aún no hay datos</h3><a class="btn primary" href="#inicio">Cargar datos</a></div>`;
     const L = { dPlat: 'all', dWho: 'all', dAcc: null };
-    const D = compute({ ...ctx, local: L }); const { cur, prev, fc, fp, ms, s } = D;
+    const D = compute({ ...ctx, local: L }); const { cur, prev, fc, fp, ms, s } = D; DRILL_POSTS = cur; DRILL_PERIOD = `${fmtDate(ctx.p.from)} – ${fmtDate(ctx.p.to)}`;
     const sp = (k) => ms.map((m) => m[k]);
     const er = (xs) => { const ok = xs.filter((x) => isNum(x.interactions) && isNum(x.m.reach) && x.m.reach > 0); const r = sum(ok, (x) => x.m.reach); return r ? (sum(ok, (x) => x.interactions) / r) * 100 : null; };
     const units = s.units.filter((u) => u.type === 'institucional' || u.type === 'facultad' || s.accounts.some((a) => a.unit_id === u.id)).map((u) => {
@@ -436,7 +438,7 @@ export const execSummary = {
       <section class="dsec"><h2>Mes a mes</h2>${evoTable(ms)}</section>`;
   },
   after(el, ctx) {
-    mountSparks(el);
+    mountSparks(el); bindDrills(el, ctx, () => DRILL_POSTS, DRILL_PERIOD);
     const D = compute({ ...ctx, local: { dPlat: 'all', dWho: 'all', dAcc: null } }); const { ms } = D; const lbl = ms.map((m) => m.label); const q = (id) => el.querySelector('#' + id);
     const plats = Object.keys(PLATFORMS).filter((pk) => ms.some((m) => isNum(m.fp[pk])));
     if (q('xFol')) lineChart(q('xFol'), lbl, plats.map((pk) => ({ label: PLATFORMS[pk], data: ms.map((m) => m.fp[pk] ?? null), color: PLAT_COLOR[pk] })));

@@ -7,7 +7,7 @@
 import { CONFIG } from '../config.js';
 
 export const COLLECTIONS = ['units', 'creators', 'creator_assignments', 'accounts', 'posts', 'post_metrics',
-  'account_snapshots', 'audiences', 'campaigns', 'imports', 'sync_runs', 'post_comment_stats'];
+  'account_snapshots', 'audiences', 'campaigns', 'imports', 'sync_runs', 'post_comment_stats', 'comment_handling'];
 const TABLE = { accounts: 'social_accounts' }; // nombre de tabla en Supabase
 const tableOf = (c) => TABLE[c] || c;
 
@@ -53,7 +53,7 @@ class SupabaseAdapter {
       // paginación explícita: Supabase limita a 1000 filas por consulta
       for (;;) {
         const { data, error } = await this.sb.from(tableOf(c)).select('*').range(from, from + size - 1);
-        if (error) { if (c === 'sync_runs' || c === 'post_comment_stats') break; throw new Error(`${c}: ${error.message}`); }
+        if (error) { if (['sync_runs', 'post_comment_stats', 'comment_handling'].includes(c)) break; throw new Error(`${c}: ${error.message}`); }
         rows.push(...data); if (data.length < size) break; from += size;
       }
       out[c] = rows;
@@ -102,6 +102,19 @@ export const store = {
     if (this.adapter.kind === 'supabase') await this.adapter.insert(c, rows.map(stripLocal));
     this.state[c] = this.state[c].concat(rows);
     if (this.adapter.kind === 'local') await this.adapter.save(c, this.state[c]);
+    this.emit();
+  },
+  /** Bitácora de gestión de comentarios: solo agrega registros ('gestionado' o 'reabierto'); nunca borra. */
+  async logHandling(post_id, action, note = null) {
+    const row = { post_id, action, note, by_name: this.user.name || null };
+    if (this.adapter.kind === 'supabase') {
+      const { data, error } = await this.supabase.from('comment_handling').insert(row).select().single();
+      if (error) throw new Error(error.message);
+      this.state.comment_handling = (this.state.comment_handling || []).concat(data);
+    } else {
+      this.state.comment_handling = (this.state.comment_handling || []).concat({ ...row, id: Date.now(), at: new Date().toISOString() });
+      await this.adapter.save('comment_handling', this.state.comment_handling);
+    }
     this.emit();
   },
   /** Asigna creador y etapa del embudo a una publicación (cualquier miembro). En Supabase usa la función classify_post, que deja registro. */
