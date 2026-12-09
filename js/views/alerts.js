@@ -50,7 +50,7 @@ export function openAlerts(ctx, tab = 'pendiente') {
     const act = tab === 'pendiente' ? `<button class="btn sm al-btn" data-handle="${esc(x.id)}">Marcar gestionado</button>`
       : tab === 'gestionado' ? `<button class="btn ghost sm al-btn" data-reopen="${esc(x.id)}">Volver a pendiente</button>` : '';
     return `<div class="dpost al-row" data-post="${esc(x.id)}" role="button" tabindex="0">${thumb(x)}<div><div class="rank-title">${tab === 'pendiente' && isNew(x.cm.last_comment_at) ? '<span class="pill p-lo">Nuevo</span> ' : ''}${esc(x.title)}</div>
-      <div class="rank-sub">${platBadge(x.platform)} <span>${esc(a?.handle || '')}</span><span>· publicada ${fmtDate(x.published_at)}</span><span>· último comentario ${ago(x.cm.last_comment_at) || '—'}</span></div>
+      <div class="rank-sub">${platBadge(x.platform)} <span>${esc(a?.handle || 'asignada a usted (otra cuenta)')}</span><span>· publicada ${fmtDate(x.published_at)}</span><span>· último comentario ${ago(x.cm.last_comment_at) || '—'}</span></div>
       ${tab === 'gestionado' && h ? `<div class="small muted">Gestionado ${h.by_name ? `por ${esc(h.by_name)} ` : ''}${ago(h.at)}${h.note ? ` · “${esc(h.note)}”` : ''}</div>` : ''}</div>
       <div class="rank-val">${right}<span class="al-acts">${x.url && /^https?:\/\//.test(x.url) ? `<a class="al-go" href="${esc(x.url)}" target="_blank" rel="noopener" data-ext>${tab === 'respondido' ? 'Ver' : 'Responder'} ↗</a>` : ''}${act}</span></div></div>`; };
   const t = totals(lists.pendiente);
