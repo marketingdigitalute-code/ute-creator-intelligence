@@ -168,7 +168,7 @@ export async function loadProfile() {
   const { data: { session } } = await store.supabase.auth.getSession();
   if (!session) return null;
   const { data } = await store.supabase.from('profiles').select('*').eq('id', session.user.id).single();
-  store.user = { id: session.user.id, email: session.user.email, name: data?.full_name || session.user.email, role: data?.role || 'analista' };
+  store.user = { id: session.user.id, email: session.user.email, name: data?.full_name || session.user.email, role: data?.role || 'analista', creator_id: data?.creator_id || null };
   return store.user;
 }
 export async function signOut() { await store.supabase.auth.signOut(); location.reload(); }

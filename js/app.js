@@ -8,7 +8,7 @@ import { GLOSSARY } from './core/glossary.js';
 import { buildDemo } from './core/demo.js';
 import { ICONS, esc, $, $$, initTooltips, modal, toast, animateCounts } from './ui/components.js';
 import { destroyCharts, mountSparks } from './ui/charts.js';
-import { VIEWS, NAV } from './views/index.js';
+import { VIEWS, NAV, navFor, CREATOR_VIEWS } from './views/index.js';
 
 const app = { filters: { preset: 'mes_actual', platform: 'all', unit: 'all', creator: 'all', format: 'all', funnel: 'all', custom: null }, enrichedCache: null, view: 'inicio', local: {}, filtersOpen: false };
 globalThis.__app = app; // para depuración y pruebas
@@ -32,7 +32,7 @@ function shell() {
   document.body.innerHTML = `<div class="app">
     <aside class="side" id="side">
       <div class="brand"><div class="brand-mark">UTE</div><div><b>Creator Intelligence</b><span>Dirección de Marketing</span></div></div>
-      <nav class="nav" id="nav" aria-label="Secciones">${NAV.map((g) => { const links = g.items.map((i) => `<a href="#${i.id}" data-view="${i.id}">${ICONS[i.icon]}<span>${i.label}</span></a>`).join(''); return g.more ? `<details class="nav-more" id="navMore"><summary class="nav-group">${g.group}</summary>${links}</details>` : `${g.group ? `<div class="nav-group">${g.group}</div>` : ''}${links}`; }).join('')}</nav>
+      <nav class="nav" id="nav" aria-label="Secciones">${navFor(store.user.role).map((g) => { const links = g.items.map((i) => `<a href="#${i.id}" data-view="${i.id}">${ICONS[i.icon]}<span>${i.label}</span></a>`).join(''); return g.more ? `<details class="nav-more" id="navMore"><summary class="nav-group">${g.group}</summary>${links}</details>` : `${g.group ? `<div class="nav-group">${g.group}</div>` : ''}${links}`; }).join('')}</nav>
       <div class="side-foot" id="sidefoot"></div>
     </aside>
     <div class="main">
@@ -42,7 +42,7 @@ function shell() {
         <div class="top-right">
           <div class="updated" id="updated"></div>
           <button class="btn ghost" id="helpBtn" title="Glosario y ayuda" aria-label="Glosario">${ICONS.book}</button>
-          <a class="btn primary" href="#importacion">${ICONS.upload}<span>Importar</span></a>
+          ${store.user.role === 'creador' ? '' : `<a class="btn primary" href="#importacion">${ICONS.upload}<span>Importar</span></a>`}
         </div>
       </div></header>
       <main class="wrap" id="view" tabindex="-1"></main>
@@ -57,8 +57,8 @@ function shell() {
 function renderTop() {
   const lu = store.lastUpdate(), ld = store.lastDataDate();
   $('#updated').innerHTML = `Datos hasta <b>${ld ? fmtDate(ld) : '—'}</b><br>Actualizado ${lu ? fmtDate(lu.slice(0, 10)) : '—'}`;
-  $('#crumb').innerHTML = (NAV.flatMap((g) => g.items).find((i) => i.id === app.view)?.label) || '';
-  $('#sidefoot').innerHTML = `<div><b>${esc(store.user.name)}</b> · ${store.user.role === 'admin' ? 'Administrador' : 'Analista'}</div>
+  $('#crumb').innerHTML = (navFor(store.user.role).flatMap((g) => g.items).find((i) => i.id === app.view)?.label) || '';
+  $('#sidefoot').innerHTML = `<div><b>${esc(store.user.name)}</b> · ${store.user.role === 'admin' ? 'Administrador' : store.user.role === 'creador' ? 'Creador' : 'Analista'}</div>
     <div style="margin-top:4px">${store.mode === 'supabase' ? 'Conectado a Supabase' : store.persistent ? 'Modo local · datos en este navegador' : 'Modo local sin almacenamiento: los datos se perderán al cerrar'}</div>
     ${store.mode === 'supabase' ? '<button class="btn sm" id="logout" style="margin-top:8px">Cerrar sesión</button>' : ''}`;
   $('#logout')?.addEventListener('click', signOut);
@@ -121,6 +121,7 @@ function go(view) { location.hash = view; }
 function render() {
   const id = (location.hash || '#inicio').slice(1);
   app.view = VIEWS[id] ? id : 'inicio';
+  if (store.user.role === 'creador' && !CREATOR_VIEWS.has(app.view)) app.view = 'dashboard';
   destroyCharts();
   renderTop();
   $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === app.view));

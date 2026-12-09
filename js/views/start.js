@@ -19,7 +19,8 @@ export const labeler = {
     const all = filterPosts(ctx.enriched, ctx.f, ctx.p);
     const list = (ctx.local.lblMode === 'pending' ? all.filter((x) => !x.creator_id || !x.funnel_stage) : all)
       .sort((a, b) => (b.published_at + (b.published_time || '')).localeCompare(a.published_at + (a.published_time || ''))).slice(0, 80);
-    const creators = s.creators.filter((c) => c.active !== false);
+    const me = store.user?.role === 'creador' ? store.user.creator_id : null;
+    const creators = s.creators.filter((c) => c.active !== false && (!me || c.id === me));
     const pend = all.filter((x) => !x.creator_id || !x.funnel_stage).length;
     return `<div class="page-head"><div><h1>Etiquetar publicaciones</h1><p>Asigne quién hizo cada publicación y para qué etapa del embudo. Se guarda al elegir.</p></div>
       <div class="row"><div class="seg"><button data-lm="pending" class="${ctx.local.lblMode === 'pending' ? 'on' : ''}">Pendientes (${pend})</button><button data-lm="all" class="${ctx.local.lblMode === 'all' ? 'on' : ''}">Todas (${all.length})</button></div></div></div>

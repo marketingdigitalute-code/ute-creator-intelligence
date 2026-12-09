@@ -36,3 +36,9 @@ export const NAV = [
     { id: 'campanas', label: 'Campañas', icon: 'flag' }, { id: 'historicos', label: 'Históricos', icon: 'clock' }, { id: 'reportes', label: 'Reportes', icon: 'file' }] },
   { group: 'Datos', items: [{ id: 'importacion', label: 'Importar', icon: 'upload' }, { id: 'configuracion', label: 'Configuración', icon: 'gear' }] },
 ];
+
+// Rol "creador": solo ve lo suyo (los datos ya vienen filtrados por la base, RLS) y solo estas secciones.
+export const CREATOR_VIEWS = new Set(['dashboard', 'publicaciones', 'dia', 'etiquetar']);
+export const navFor = (role) => (role !== 'creador' ? NAV : [{ group: '', items: [
+  { id: 'dashboard', label: 'Mi dashboard', icon: 'chart' }, { id: 'publicaciones', label: 'Mis publicaciones', icon: 'play' },
+  { id: 'dia', label: 'Día a día', icon: 'clock' }, { id: 'etiquetar', label: 'Etiquetar mis publicaciones', icon: 'tag' }] }]);
