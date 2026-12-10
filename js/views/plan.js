@@ -161,12 +161,12 @@ function card(r, s, comp) {
     <span class="pl-t">${esc(r.planned_time || '--:--')}</span><span class="pl-f" style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}">${FORMAT_SHORT[r.format] || '·'}</span><span class="pl-n">${esc(r.title)}</span>${cc && cc[2] ? `<i class="pl-c" style="--cc:${cc[1]}" title="${cc[0]}">${cc[2]}</i>` : `<i class="pl-s" title="${st[0]}"></i>`}</button>`;
 }
 
-const TABS = () => (isStaffUser() ? [['cal', 'Calendario'], ['rev', 'Bandeja de aprobación'], ['cum', 'Cumplimiento']] : [['cal', 'Calendario'], ['rev', 'Mis envíos'], ['cum', 'Mi cumplimiento']]);
+const TABS = () => (isStaffUser() ? [['inv', 'Calendarios'], ['cal', 'Calendario'], ['rev', 'Bandeja de aprobación'], ['cum', 'Cumplimiento']] : [['inv', 'Mis calendarios'], ['cal', 'Calendario'], ['rev', 'Mis envíos'], ['cum', 'Mi cumplimiento']]);
 
 export const planView = {
   render(ctx) {
     const s = ctx.state, L = ctx.local;
-    L.plMonth ??= today().slice(0, 7); L.plTab ??= 'cal';
+    L.plMonth ??= today().slice(0, 7); L.plTab ??= 'inv';
     if (window.__plTab) { L.plTab = window.__plTab; L.plMonth = today().slice(0, 7); delete window.__plTab; }
     const isStaff = isStaffUser();
     const all = planned(ctx);
@@ -177,17 +177,17 @@ export const planView = {
     const ym = L.plMonth; const [y, m] = ym.split('-').map(Number);
     const monthRows = all.filter((r) => r.planned_date.startsWith(ym));
     const toSend = monthRows.filter((r) => ['idea', 'borrador', 'cambios'].includes(r.status));
-    const acts = L.plTab === 'cal' ? `<button class="btn" id="plPresent">${ICONS.play}<span>Presentar</span></button><button class="btn" id="plDoc">${ICONS.file}<span>Documento para aprobar</span></button>
+    const acts = L.plTab === 'inv' ? `<button class="btn primary" id="plNewCal">+ Nuevo calendario</button>` : L.plTab === 'cal' ? `<button class="btn" id="plPresent">${ICONS.play}<span>Presentar</span></button><button class="btn" id="plDoc">${ICONS.file}<span>Documento para aprobar</span></button>
       ${!isStaff && toSend.length ? `<button class="btn primary" id="plSendAll">Enviar el mes a revisión (${toSend.length})</button>` : ''}<button class="btn ${!isStaff && toSend.length ? '' : 'primary'}" id="plNew">+ Nueva pieza</button>` : '';
     const sub = isStaff ? 'Revise y apruebe lo que planifica cada creador, y vea si lo aprobado se publicó a tiempo.' : 'Arme su calendario, envíelo a revisión y corrija lo que le pidan. Lo aprobado se compara con lo que realmente publicó.';
     const filters = `<div class="card cal-top pl-top"><div class="cal-row">
-        ${L.plTab !== 'rev' ? `<div class="row cal-nav"><button class="btn ghost sm" id="plPrev" aria-label="Mes anterior">‹</button><b class="pl-month">${MONTHS[m - 1]} ${y}</b><button class="btn ghost sm" id="plNext" aria-label="Mes siguiente">›</button><button class="btn ghost sm" id="plToday">Hoy</button></div>` : ''}
+        ${!['rev', 'inv'].includes(L.plTab) ? `<div class="row cal-nav"><button class="btn ghost sm" id="plPrev" aria-label="Mes anterior">‹</button><b class="pl-month">${MONTHS[m - 1]} ${y}</b><button class="btn ghost sm" id="plNext" aria-label="Mes siguiente">›</button><button class="btn ghost sm" id="plToday">Hoy</button></div>` : ''}
         <select class="input sm" id="plUnit" aria-label="Facultad"><option value="">${isStaff ? 'Todas las facultades' : 'Todas mis facultades'}</option>${unitsWith.map((u) => `<option value="${esc(u.id)}" ${L.plUnit === u.id ? 'selected' : ''}>${esc(unitName(s, u.id))}</option>`).join('')}</select>
         ${L.plTab === 'cal' ? `<select class="input sm" id="plAcc" aria-label="Cuenta"><option value="">Todas las cuentas</option>${accs.filter((a) => !L.plUnit || a.unit_id === L.plUnit).map((a) => `<option value="${esc(a.id)}" ${L.plAcc === a.id ? 'selected' : ''}>${esc(accLabel(a))}</option>`).join('')}</select>` : ''}
         ${isStaff && crs.length ? `<select class="input sm" id="plCr" aria-label="Creador"><option value="">Todos los creadores</option>${crs.map((c) => `<option value="${esc(c.id)}" ${L.plCr === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>` : ''}
       </div>${L.plTab === 'cal' ? `<div class="cal-row pl-sum"><span><b>${monthRows.length}</b> piezas en el mes</span>${Object.entries(STATUS).map(([k, [l, c]]) => `<span><i class="dot" style="background:${c}"></i>${l} <b>${monthRows.filter((r) => r.status === k).length}</b></span>`).join('')}</div>` : ''}</div>`;
     const tabs = `<div class="seg pl-tabs" role="tablist">${TABS().map(([k, l]) => `<button class="${L.plTab === k ? 'on' : ''}" data-pltab="${k}" role="tab">${l}${k === 'rev' && badge.rev ? ` <b class="pl-badge">${badge.rev}</b>` : ''}</button>`).join('')}</div>`;
-    const body = L.plTab === 'rev' ? reviewTab(ctx, all) : L.plTab === 'cum' ? complianceTab(ctx, monthRows) : calendarTab(ctx, monthRows, accs);
+    const body = L.plTab === 'inv' ? inventoryTab(ctx, all) : L.plTab === 'rev' ? reviewTab(ctx, all) : L.plTab === 'cum' ? complianceTab(ctx, monthRows) : calendarTab(ctx, monthRows, accs);
     return `${pageHead('Planificación', sub, ctx, acts)}${tabs}${!isStaff && badge.rev && L.plTab !== 'rev' ? `<div class="banner alertc pl-banner" data-pltab="rev" role="button" tabindex="0">Tiene <b>${badge.rev}</b> pieza${badge.rev > 1 ? 's' : ''} con cambios pedidos por marketing. <u>Ver y corregir</u></div>` : ''}${filters}${body}`;
   },
   after(el, ctx) {
@@ -199,7 +199,9 @@ export const planView = {
     el.querySelector('#plUnit')?.addEventListener('change', (e) => { L.plUnit = e.target.value || null; L.plAcc = null; ctx.rerender(); });
     el.querySelector('#plAcc')?.addEventListener('change', (e) => { L.plAcc = e.target.value || null; ctx.rerender(); });
     el.querySelector('#plCr')?.addEventListener('change', (e) => { L.plCr = e.target.value || null; ctx.rerender(); });
-    el.querySelector('#plNew')?.addEventListener('click', () => openEditor(ctx, { planned_date: today() }));
+    el.querySelector('#plNew')?.addEventListener('click', () => openEditor(ctx, { planned_date: L.plMonth === today().slice(0, 7) ? today() : `${L.plMonth}-01` }));
+    el.querySelector('#plNewCal')?.addEventListener('click', () => newCalendar(ctx));
+    el.querySelector('#plNewCal2')?.addEventListener('click', () => newCalendar(ctx));
     const monthRows = () => planned(ctx).filter((r) => r.planned_date.startsWith(L.plMonth));
     el.querySelector('#plPresent')?.addEventListener('click', () => present(ctx));
     el.querySelector('#plDoc')?.addEventListener('click', () => approvalDoc(ctx, monthRows()));
@@ -212,6 +214,13 @@ export const planView = {
     el.addEventListener('click', async (e) => {
       const tb = e.target.closest('[data-pltab]'); if (tb) { L.plTab = tb.dataset.pltab; ctx.rerender(); return; }
       const c = e.target.closest('[data-plan]'); if (c) { const r = (s.content_plan || []).find((x) => x.id === c.dataset.plan); if (r) openEditor(ctx, r); return; }
+      const iv = e.target.closest('[data-inv]'); if (iv) {
+        const [cr, ym] = iv.dataset.inv.split('|'); L.plMonth = ym; L.plAcc = null; if (isStaffUser()) L.plCr = cr || null;
+        if (iv.dataset.act === 'open') { L.plTab = 'cal'; ctx.rerender(); }
+        else if (iv.dataset.act === 'doc') approvalDoc(ctx, planned(ctx).filter((r) => r.planned_date.startsWith(ym) && (!isStaffUser() || (r.creator_id || '') === cr)));
+        else if (iv.dataset.act === 'present') present(ctx);
+        return;
+      }
       const g = e.target.closest('[data-group]'); if (g) {
         const ids = g.dataset.group.split(','); const rows = (s.content_plan || []).filter((r) => ids.includes(r.id));
         if (g.dataset.act === 'review') reviewDeck(ctx, rows);
@@ -226,6 +235,64 @@ export const planView = {
     });
   },
 };
+
+/** Último cambio de un conjunto de piezas: lo más reciente entre ediciones guardadas y eventos de revisión. */
+function lastTouch(s, rows) {
+  let best = null;
+  const take = (at, by) => { if (at && (!best || at > best.at)) best = { at, by }; };
+  const ids = new Set(rows.map((r) => r.id));
+  for (const r of rows) take(r.updated_at || r.created_at, r.updated_by_name || r.created_by_name);
+  for (const e of s.plan_events || []) if (ids.has(e.plan_id)) take(e.at, e.by_name);
+  return best;
+}
+
+/** Inventario: un calendario por creador y mes, con estado, cumplimiento y última modificación. */
+function inventoryTab(ctx, all) {
+  const s = ctx.state; const isStaff = isStaffUser(); const curYm = today().slice(0, 7);
+  const g = new Map();
+  for (const r of all) { const k = `${isStaff ? r.creator_id || '' : ''}|${r.planned_date.slice(0, 7)}`; if (!g.has(k)) g.set(k, []); g.get(k).push(r); }
+  const cals = [...g.entries()].map(([k, xs]) => { const [cr, ym] = k.split('|'); return { k, cr, ym, xs, lt: lastTouch(s, xs) }; })
+    .sort((a, b) => b.ym.localeCompare(a.ym) || (b.lt?.at || '').localeCompare(a.lt?.at || ''));
+  if (!cals.length) return `<div class="card dcard pl-empty"><h3>${isStaff ? 'Todavía no hay calendarios' : 'Todavía no tiene calendarios'}</h3><p class="muted">${isStaff ? 'Cuando un creador planifique un mes aparecerá aquí, con su estado y la última modificación.' : 'Cree su primer calendario: elija el mes y vaya agregando cada publicación en su día, con copy, guion, hora y tipo.'}</p><button class="btn primary" id="plNewCal2">+ Nuevo calendario</button></div>`;
+  return `<div class="pl-inv">${cals.map((c) => {
+    const n = c.xs.length; const sts = Object.keys(STATUS).map((k) => [k, c.xs.filter((r) => r.status === k).length]).filter(([, v]) => v);
+    const keep = (r) => (!isStaff || (r.creator_id || '') === c.cr);
+    const ms = c.ym <= curYm ? monthStats(s, c.ym, keep) : null; const lt = ms && ms.n ? light(ms.n, ms.pct) : null;
+    const accs = [...new Set(c.xs.map((r) => s.accounts.find((a) => a.id === r.account_id)?.handle).filter(Boolean))];
+    const units = [...new Set(c.xs.map((r) => unitName(s, r.unit_id || s.accounts.find((a) => a.id === r.account_id)?.unit_id)).filter(Boolean))];
+    const tag = c.ym === curYm ? '<span class="pill p-hi">En curso</span>' : c.ym > curYm ? '<span class="pill">Próximo</span>' : '<span class="pill p-lo">Cerrado</span>';
+    const pend = c.xs.filter((r) => r.status === (isStaff ? 'en_revision' : 'cambios')).length;
+    return `<div class="card pl-invc">
+      <div class="pl-invh"><div><b class="pl-invm">${monthLabel(c.ym)}</b> ${tag}${isStaff ? `<div class="pl-invcr">${esc(crName(s, c.cr))}</div>` : ''}</div>
+        ${lt ? `<div class="pl-invp" style="color:${lt[1]}" title="Cumplimiento: ${lt[0]}"><b>${pctT(ms.pct)}</b><small>cumplido</small></div>` : ''}</div>
+      <div class="small muted">${esc(units.join(', '))}${accs.length ? ` · ${esc(accs.join(', '))}` : ''}</div>
+      <div class="pl-bar" title="${sts.map(([k, v]) => `${STATUS[k][0]}: ${v}`).join(' · ')}">${sts.map(([k, v]) => `<i style="flex:${v};background:${STATUS[k][1]}"></i>`).join('')}</div>
+      <div class="pl-invs"><span><b>${n}</b> pieza${n > 1 ? 's' : ''}</span>${sts.map(([k, v]) => `<span><i class="dot" style="background:${STATUS[k][1]}"></i>${STATUS[k][0]} ${v}</span>`).join('')}</div>
+      ${pend ? `<div class="pl-invw">${pend} ${isStaff ? 'esperan su aprobación' : `con cambios pedidos`}</div>` : ''}
+      <div class="pl-invl">Última modificación: <b>${c.lt ? when(c.lt.at) : '—'}</b>${c.lt?.by ? ` por ${esc(c.lt.by)}` : ''}</div>
+      <div class="row pl-inva"><button class="btn primary sm" data-inv="${esc(c.k)}" data-act="open">${isStaff ? 'Abrir' : 'Abrir y editar'}</button><button class="btn sm" data-inv="${esc(c.k)}" data-act="present">Presentar</button><button class="btn sm" data-inv="${esc(c.k)}" data-act="doc">Documento</button></div>
+    </div>`; }).join('')}</div>`;
+}
+
+/** Crear un calendario = elegir mes (y creador si es el equipo) y empezar a cargar piezas en ese mes. */
+function newCalendar(ctx) {
+  const s = ctx.state, L = ctx.local; const isStaff = isStaffUser();
+  const d = new Date(); const nx = new Date(d.getFullYear(), d.getMonth() + 1, 1); const def = `${nx.getFullYear()}-${pad(nx.getMonth() + 1)}`;
+  const crs = isStaff ? s.creators.filter((c) => (s.creator_accounts || []).some((x) => x.creator_id === c.id) || (s.content_plan || []).some((r) => r.creator_id === c.id)) : [];
+  const m = modal(`<div class="modal-head"><h2>Nuevo calendario</h2><button class="btn ghost" data-close aria-label="Cerrar">${ICONS.x}</button></div>
+    <div class="pl-form" style="grid-template-columns:1fr 1fr"><label>Mes <input class="input" type="month" id="ncM" value="${def}"></label>
+    ${isStaff ? `<label>Creador <select class="input" id="ncC"><option value="">Sin asignar</option>${(crs.length ? crs : s.creators).map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>` : ''}</div>
+    <p class="small muted">Se abre el calendario de ese mes para ir agregando cada publicación en su día. Si ya existe, se abre el existente.</p>
+    <div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="ncOk">Crear y agregar primera pieza</button></div>`);
+  m.el.querySelector('#ncOk').onclick = () => {
+    const ym = m.el.querySelector('#ncM').value; if (!/^\d{4}-\d{2}$/.test(ym)) { toast('Elija un mes'); return; }
+    const cr = isStaff ? m.el.querySelector('#ncC').value : (store.user.creator_id || '');
+    const exists = (s.content_plan || []).some((r) => r.planned_date.startsWith(ym) && (!isStaff || (r.creator_id || '') === cr));
+    m.close(); L.plMonth = ym; L.plTab = 'cal'; L.plAcc = null; if (isStaff) L.plCr = cr || null; ctx.rerender();
+    if (exists) toast('Ese calendario ya existía: se abrió para editar');
+    else openEditor(ctx, { planned_date: ym === today().slice(0, 7) ? today() : `${ym}-01`, creator_id: cr || '' });
+  };
+}
 
 function calendarTab(ctx, rows, accs) {
   const s = ctx.state, L = ctx.local; const ym = L.plMonth; const [y, m] = ym.split('-').map(Number);
@@ -342,6 +409,7 @@ function openEditor(ctx, r0) {
     const send = !isStaff && ['idea', 'borrador', 'cambios'].includes(orig.status);
     const cc = comp && COMP[comp.k];
     m.el.innerHTML = `<div class="modal-head"><h2>${isNew ? 'Nueva pieza' : 'Editar pieza'} ${!isNew ? `<span class="pl-st" style="--sc:${st[1]}">${st[0]}</span>` : ''}</h2><button class="btn ghost" data-close aria-label="Cerrar">${ICONS.x}</button></div>
+    ${!isNew ? (() => { const lt = lastTouch(s, [orig]); return lt ? `<p class="small muted pl-lastmod">Última modificación: ${when(lt.at)}${lt.by ? ` por ${esc(lt.by)}` : ''}${orig.created_by_name ? ` · creada por ${esc(orig.created_by_name)}` : ''}</p>` : ''; })() : ''}
     ${reviewBox(orig)}
     ${locked ? '<div class="pl-note"><b>Esta pieza ya está aprobada.</b><p>Puede ajustarla, pero si cambia el contenido vuelve a revisión de marketing.</p></div>' : ''}
     ${cc && comp.k !== 'programado' ? `<div class="pl-note" style="border-color:${cc[1]}"><b style="color:${cc[1]}">${cc[0]}${comp.k === 'atrasado' ? ` · ${comp.late} día${comp.late > 1 ? 's' : ''} tarde` : ''}</b>${comp.post ? `<p>Publicación encontrada: ${dshort(comp.post.published_at)} ${esc(comp.post.published_time || '')}${comp.hourDiff ? ` (${comp.hourDiff > 0 ? '+' : ''}${comp.hourDiff} h frente a lo planeado)` : ''} · ${esc((comp.post.title || '').slice(0, 80))} ${comp.post.url && /^https?:\/\//.test(comp.post.url) ? `<a href="${esc(comp.post.url)}" target="_blank" rel="noopener">ver ↗</a>` : ''}</p>` : ''}</div>` : ''}

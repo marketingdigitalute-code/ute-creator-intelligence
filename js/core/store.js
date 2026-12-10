@@ -105,12 +105,18 @@ export const store = {
     this.emit();
   },
   /** Planificación: crea o actualiza una pieza (es un plan de trabajo, se puede editar). */
+  /** Marca quién hizo el último cambio. Si la columna aún no existe en la base, se omite sin romper el guardado. */
+  _by(o) { return this._noUpdBy ? o : { ...o, updated_by_name: this.user.name || null }; },
+  async _planTry(fn) {
+    try { return await fn(); } catch (e) { if (!this._noUpdBy && /updated_by_name/.test(e.message || '')) { this._noUpdBy = true; return fn(); } throw e; }
+  },
   async savePlan(row) {
     const now = new Date().toISOString();
     const exists = row.id && (this.state.content_plan || []).some((r) => r.id === row.id);
-    if (exists) { const { id, ...patch } = row; await this.update('content_plan', id, { ...patch, updated_at: now }); return id; }
-    const full = { ...row, id: row.id || crypto.randomUUID(), created_by_name: this.user.name || null, created_at: now, updated_at: now };
-    if (this.adapter.kind === 'supabase') { const { created_at, ...ins } = full; const { error } = await this.supabase.from('content_plan').insert(ins); if (error) throw new Error(error.message); }
+    if (exists) { const { id, ...patch } = row; await this._planTry(() => this.update('content_plan', id, this._by({ ...patch, updated_at: now }))); return id; }
+    const mk = () => this._by({ ...row, id: row.id || this._newId || (this._newId = crypto.randomUUID()), created_by_name: this.user.name || null, created_at: now, updated_at: now });
+    const full = await this._planTry(async () => { const f = mk(); if (this.adapter.kind === 'supabase') { const { created_at, ...ins } = f; const { error } = await this.supabase.from('content_plan').insert(ins); if (error) throw new Error(error.message); } return f; });
+    this._newId = null;
     this.state.content_plan = (this.state.content_plan || []).concat(full);
     if (this.adapter.kind === 'local') await this.adapter.save('content_plan', this.state.content_plan);
     this.emit(); return full.id;
@@ -135,8 +141,8 @@ export const store = {
       : action === 'cambios' ? { status: 'cambios', review_note: note, reviewed_by_name: this.user.name || null, reviewed_at: now } : null;
     for (const id of ids) {
       if (patch) {
-        if (this.adapter.kind === 'supabase') { const { error } = await this.supabase.from('content_plan').update(patch).eq('id', id); if (error) throw new Error(error.message); }
-        this.state.content_plan = this.state.content_plan.map((r) => (r.id === id ? { ...r, ...patch, updated_at: now } : r));
+        const pt = await this._planTry(async () => { const q = this._by(patch); if (this.adapter.kind === 'supabase') { const { error } = await this.supabase.from('content_plan').update(q).eq('id', id); if (error) throw new Error(error.message); } return q; });
+        this.state.content_plan = this.state.content_plan.map((r) => (r.id === id ? { ...r, ...pt, updated_at: now } : r));
       }
       try { await this.planEvent(id, action, note); } catch (e) { console.warn('plan_events', e.message); }
     }

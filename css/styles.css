@@ -1280,3 +1280,19 @@ body.presenting .overlay { z-index: 10001; }
 .pd-k1 small { font-size: 11.5px; color: var(--ink2); }
 .pd-cr { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; margin: 4px 0 6px; }
 .pd-cr span { display: inline-flex; gap: 6px; align-items: center; }
+/* Inventario de calendarios */
+.pl-inv { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.pl-invc { padding: 16px 18px; display: grid; gap: 8px; }
+.pl-invh { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.pl-invm { font-size: 18px; text-transform: capitalize; margin-right: 6px; }
+.pl-invcr { font-size: 13px; color: var(--ink2); margin-top: 2px; font-weight: 600; }
+.pl-invp { display: grid; text-align: right; line-height: 1.1; }
+.pl-invp b { font-size: 22px; } .pl-invp small { font-size: 11px; color: var(--ink2); }
+.pl-bar { display: flex; height: 8px; border-radius: 99px; overflow: hidden; background: var(--mist); gap: 2px; }
+.pl-invs { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--ink2); }
+.pl-invs span { display: inline-flex; gap: 5px; align-items: center; }
+.pl-invw { font-size: 12.5px; color: #C2412D; font-weight: 700; }
+.pl-invl { font-size: 12px; color: var(--ink2); border-top: 1px solid var(--line); padding-top: 8px; }
+.pl-inva { gap: 6px; flex-wrap: wrap; }
+.pl-empty { text-align: center; padding: 30px; }
+.pl-lastmod { margin: -4px 0 10px; }

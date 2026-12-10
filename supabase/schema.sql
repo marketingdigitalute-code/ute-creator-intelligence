@@ -509,3 +509,7 @@ begin
 end $$;
 drop trigger if exists content_plan_guard on content_plan;
 create trigger content_plan_guard before insert or update on content_plan for each row execute function public.plan_guard();
+
+-- Inventario de calendarios: quién hizo el último cambio
+alter table content_plan add column if not exists updated_by_name text;
+update content_plan set updated_by_name = created_by_name where updated_by_name is null;
