@@ -53,7 +53,7 @@ function shell() {
   initTooltips();
   $('#menuBtn').onclick = () => $('#side').classList.toggle('open');
   $('#helpBtn').onclick = openGlossary;
-  document.addEventListener('click', (e) => { if (e.target.closest('[data-open-alerts]')) openAlerts(buildCtx()); });
+  document.addEventListener('click', (e) => { if (e.target.closest('[data-open-alerts]')) openAlerts(buildCtx()); const g = e.target.closest('[data-goplan]'); if (g) window.__plTab = g.dataset.goplan; });
   $('#nav').addEventListener('click', () => $('#side').classList.remove('open'));
 }
 

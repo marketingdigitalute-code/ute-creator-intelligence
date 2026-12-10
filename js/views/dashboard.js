@@ -7,6 +7,7 @@ import { filterPosts, snapsByAccount, PLATFORMS, FORMATS, FORMAT_COLOR, FUNNEL, 
 import { bindPostClicks } from './shared.js';
 import { topTriple } from './tops.js';
 import { drillAttr, bindDrills } from './drill.js';
+import { planDash } from './plan.js';
 let DRILL_POSTS = [], DRILL_PERIOD = '';
 
 const ALL = { platform: 'all', unit: 'all', creator: 'all', format: 'all', funnel: 'all' };
@@ -15,7 +16,7 @@ const med = (xs, f) => { const v = xs.map(f).filter(isNum); return v.length ? me
 const erOf = (xs) => { const ok = xs.filter((x) => isNum(x.interactions) && isNum(x.m.reach) && x.m.reach > 0); const r = sum(ok, (x) => x.m.reach); return r ? (sum(ok, (x) => x.interactions) / r) * 100 : null; };
 const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const AGE_ORDER = ['13-17', '18-24', '25-34', '35-44', '45-54', '55-64', '65+'];
-const SECTIONS = [['dImp', 'Impacto por red'], ['dPub', 'Publicaciones'], ['dCom', 'Comunidad'], ['dEng', 'Engagement'], ['dCon', 'Contenido'], ['dAud', 'Audiencia'], ['dFun', 'Embudo'], ['dEvo', 'Mes a mes']];
+const SECTIONS = [['dImp', 'Impacto por red'], ['dPub', 'Publicaciones'], ['dCom', 'Comunidad'], ['dEng', 'Engagement'], ['dCon', 'Contenido'], ['dAud', 'Audiencia'], ['dFun', 'Embudo'], ['dEvo', 'Mes a mes'], ['dPlan', 'Plan de contenido']];
 
 const isInst = (s, a) => s.units.find((u) => u.id === a.unit_id)?.type === 'institucional';
 const unitShort = (s, a) => (s.units.find((u) => u.id === a.unit_id)?.name || '').replace(' (DEMO)', '');
@@ -367,6 +368,7 @@ export const dashboardView = {
         <div class="dgrid g2" style="margin-top:14px">${card('Conversión', `<div class="dkpis k2">${tile('Clics', c.clicks, p.clicks)}${tile('Leads', c.leads, p.leads)}</div>`)}${card('Ritmo', `<div class="dkpis k2">${tile('Publicaciones', c.n, p.n)}${tile('Cuentas activas', new Set(cur.map((x) => x.account_id)).size, new Set(prev.map((x) => x.account_id)).size)}</div>`)}</div>
       </section>
       <section class="dsec" id="dEvo"><h2><i>8</i>Evolución mensual</h2>${evoTable(ms)}</section>
+      <section class="dsec" id="dPlan"><h2><i>9</i>Cumplimiento del plan de contenido</h2>${planDash(ctx) || '<p class="muted">Todavía no hay piezas planificadas. Cuando los creadores armen su plan en Planificación, aquí verá cuánto se cumplió y la comparación mes a mes.</p>'}</section>
       <p class="small muted">Engagement = interacciones ÷ alcance. "vs su promedio" compara el alcance con el de las publicaciones de la misma cuenta en los 180 días anteriores (mediana).</p>`;
   },
   after(el, ctx) {

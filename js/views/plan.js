@@ -12,7 +12,7 @@ const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 
 const pad = (n) => String(n).padStart(2, '0');
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 export const STATUS = { idea: ['Idea', '#9A948A'], borrador: ['En producción', '#D97745'], en_revision: ['En revisión', '#7B5EA7'], cambios: ['Cambios pedidos', '#C2412D'], aprobado: ['Aprobado', '#0F4495'], publicado: ['Publicado', '#2F7D5B'] };
-export const COMP = { cumplido: ['A tiempo', '#2F7D5B', '✓'], atrasado: ['Atrasado', '#D9A21B', '!'], no_cumplido: ['No publicado', '#C2412D', '✕'], sin_aprobar: ['Sin aprobar a tiempo', '#9A948A', '?'], sin_datos: ['Sin datos aún', '#9A948A', '…'], programado: ['Programado', '#6E8BC0', ''] };
+export const COMP = { cumplido: ['A tiempo', '#2F7D5B', '✓'], atrasado: ['Atrasado', '#D9A21B', '!'], no_cumplido: ['No publicado', '#C2412D', '✕'], sin_aprobar: ['Llegó sin aprobar', '#9A948A', '?'], sin_datos: ['Sin datos aún', '#9A948A', '…'], programado: ['Programado', '#6E8BC0', ''] };
 const ACT = { enviado: 'Envió a revisión', aprobado: 'Aprobó', cambios: 'Pidió cambios', comentario: 'Comentó', editado: 'Editó' };
 const CONTENT = ['title', 'topic', 'account_id', 'format', 'planned_date', 'planned_time', 'copy', 'script', 'funnel_stage'];
 const TOPICS = ['Admisiones y oferta académica', 'Vida estudiantil', 'Académico / educativo', 'Logros y reconocimientos', 'Eventos', 'Institucional', 'Investigación y vinculación', 'Tendencia / entretenimiento'];
@@ -60,7 +60,7 @@ function planned(ctx) {
     .sort((a, b) => (a.planned_date + (a.planned_time || '99')).localeCompare(b.planned_date + (b.planned_time || '99')));
 }
 
-/** Cruza cada pieza con las publicaciones reales de su cuenta. Solo las aprobadas son compromiso; las ideas no cuentan.
+/** Cruza cada pieza con las publicaciones reales de su cuenta. Todo lo planificado con fecha es compromiso (aprobado o no); las ideas no cuentan.
  *  A tiempo: publicada el día planeado (o un día antes). Atrasado: 1 a 7 días después. No publicado: nada en esa ventana. */
 export function compliance(s, rows, lastSync = store.lastUpdate?.()) {
   const t = today(); const used = new Set(); const out = new Map();
@@ -76,7 +76,6 @@ export function compliance(s, rows, lastSync = store.lastUpdate?.()) {
   for (const r of xs) {
     if (out.has(r.id) || r.status === 'idea') continue;
     if (r.planned_date >= t) { out.set(r.id, { k: 'programado' }); continue; }
-    if (!['aprobado', 'publicado'].includes(r.status)) { out.set(r.id, { k: 'sin_aprobar' }); continue; }
     due.push(r);
   }
   // Dos pasadas: primero lo publicado el mismo día (o uno antes) para que una pieza atrasada no "robe" la publicación de otra puntual.
@@ -89,7 +88,51 @@ export function compliance(s, rows, lastSync = store.lastUpdate?.()) {
     }
   }
   for (const r of due) if (!out.has(r.id)) out.set(r.id, { k: lastSync && lastSync.slice(0, 10) <= r.planned_date ? 'sin_datos' : 'no_cumplido' });
+  // Si marketing pidió ajustes y el creador no hizo nada, el plan sigue vigente: se evalúa igual y solo se marca que no llegó aprobado.
+  for (const r of due) { const c = out.get(r.id); if (c) c.unapproved = !['aprobado', 'publicado'].includes(r.status); }
   return out;
+}
+
+/** Resumen de cumplimiento de un mes (para comparar mes a mes). keep filtra piezas (facultad, creador…). */
+export function monthStats(s, ym, keep = () => true) {
+  const rows = (s.content_plan || []).filter((r) => r.planned_date?.startsWith(ym) && keep(r));
+  const comp = compliance(s, rows);
+  const due = rows.filter((r) => { const k = comp.get(r.id)?.k; return k && !['programado', 'sin_datos'].includes(k); });
+  const c = (k) => due.filter((r) => comp.get(r.id).k === k).length;
+  const ok = c('cumplido'), late = c('atrasado'), no = c('no_cumplido');
+  const accSet = new Set(rows.map((r) => r.account_id)); const t0 = today();
+  const real = (s.posts || []).filter((p) => accSet.has(p.account_id) && p.published_at?.startsWith(ym) && p.published_at < t0);
+  const used = new Set([...comp.values()].map((x) => x.post?.id).filter(Boolean));
+  return { ym, planned: rows.filter((r) => r.status !== 'idea').length, n: due.length, ok, late, no, sa: due.filter((r) => comp.get(r.id).unapproved).length,
+    pct: due.length ? (ok + late) / due.length : null, punt: due.length ? ok / due.length : null, outside: real.filter((p) => !used.has(p.id)).length, comp, rows, due };
+}
+const planMonths = (s, keep = () => true, max = 6) => { const cur = today().slice(0, 7); return [...new Set((s.content_plan || []).filter(keep).map((r) => r.planned_date?.slice(0, 7)).filter((m) => m && m <= cur))].sort().reverse().slice(0, max); };
+const light = (n, pct) => (n < 3 || pct === null ? ['Pocas piezas', '#9A948A'] : pct >= 0.85 ? ['Bien', '#2F7D5B'] : pct >= 0.6 ? ['Atención', '#D9A21B'] : ['Crítico', '#C2412D']);
+const pctT = (v) => (v === null ? '<span class="na">No disponible</span>' : `${Math.round(v * 100)}%`);
+/** Tabla mes a mes. Los planes se pueden editar: muestra el plan tal como está hoy; los cambios quedan en el historial de cada pieza. */
+function historyTable(s, keep) {
+  const ms = planMonths(s, keep).map((m) => monthStats(s, m, keep));
+  if (!ms.length) return '<p class="muted small">Todavía no hay meses con plan para comparar.</p>';
+  return `<div class="pl-ctbl-wrap"><table class="tbl pl-ctbl"><thead><tr><th>Mes</th><th>Planificadas</th><th>Vencidas</th><th>A tiempo</th><th>Atrasadas</th><th>No publicadas</th><th>Llegaron sin aprobar</th><th>Fuera del plan</th><th>Cumplimiento</th><th>vs mes anterior</th></tr></thead><tbody>
+    ${ms.map((m, i) => { const prev = ms[i + 1]; const lt = light(m.n, m.pct); const d = prev && m.pct !== null && prev.pct !== null ? Math.round((m.pct - prev.pct) * 100) : null;
+      return `<tr><td>${monthLabel(m.ym)}${m.ym === today().slice(0, 7) ? ' <span class="small muted">(en curso)</span>' : ''}</td><td>${m.planned}</td><td>${m.n}</td><td>${m.ok}</td><td>${m.late}</td><td><b>${m.no}</b></td><td>${m.sa}</td><td>${m.outside}</td><td><b style="color:${lt[1]}">${pctT(m.pct)}</b></td><td>${d === null ? '—' : `<b style="color:${d >= 0 ? '#2F7D5B' : '#C2412D'}">${d > 0 ? '+' : ''}${d} pp</b>`}</td></tr>`; }).join('')}</tbody></table></div>`;
+}
+
+/** Apartado del Dashboard: cumplimiento del plan (mes en curso, mes a mes y por creador). */
+export function planDash(ctx) {
+  const s = ctx.state; if (!(s.content_plan || []).length) return '';
+  const isStaff = isStaffUser(); const ym = today().slice(0, 7);
+  const cur = monthStats(s, ym); const prevYm = planMonths(s).find((m) => m < ym); const prev = prevYm ? monthStats(s, prevYm) : null;
+  const pendRev = (s.content_plan || []).filter((r) => r.status === (isStaff ? 'en_revision' : 'cambios')).length;
+  const lt = light(cur.n, cur.pct);
+  const byCr = isStaff ? [...new Set(cur.due.map((r) => r.creator_id))].map((id) => { const xs = cur.due.filter((r) => r.creator_id === id); const ok = xs.filter((r) => ['cumplido', 'atrasado'].includes(cur.comp.get(r.id).k)).length; const pct = xs.length ? ok / xs.length : null; return { id, n: xs.length, pct, lt: light(xs.length, pct) }; }).sort((a, b) => (a.pct ?? 2) - (b.pct ?? 2)) : [];
+  const k = (l, v, c = '', sub = '') => `<div class="pd-k1"><span>${l}</span><b style="${c ? `color:${c}` : ''}">${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+  return `<div class="card dcard pl-dash"><div class="row between"><h3>${isStaff ? 'Mes en curso' : 'Mi plan'} · ${monthLabel(ym)}</h3><a href="#planificacion" class="btn sm" data-goplan="cum">Ver detalle</a></div>
+    <div class="pd-k">${k('Cumplimiento', pctT(cur.pct), lt[1], lt[0])}${k('A tiempo', cur.ok, COMP.cumplido[1])}${k('Atrasadas', cur.late, COMP.atrasado[1])}${k('No publicadas', cur.no, COMP.no_cumplido[1])}${k('Planificadas en el mes', cur.planned)}${k(isStaff ? 'Esperan su aprobación' : 'Con cambios pedidos', pendRev, pendRev ? '#C2412D' : '')}
+      ${prev ? k(`Mes anterior (${MONTHS[+prevYm.slice(5) - 1]})`, pctT(prev.pct), light(prev.n, prev.pct)[1], `${prev.n} vencidas`) : ''}</div>
+    ${byCr.length ? `<div class="pd-cr">${byCr.map((c) => `<span><i class="dot" style="background:${c.lt[1]}"></i>${esc(crName(s, c.id))} <b>${pctT(c.pct)}</b> <small class="muted">(${c.n})</small></span>`).join('')}</div>` : ''}
+    <p class="small muted">Se compara lo planificado con lo publicado en cada cuenta. ${cur.n ? '' : 'Este mes todavía no hay piezas vencidas. '}Coincidir no prueba que el plan cause los resultados.</p>
+    <h3 style="margin-top:14px">Mes a mes</h3>${historyTable(s, () => true)}</div>`;
 }
 
 /** Contador para el menú: el equipo ve lo que espera su aprobación; el creador, lo que le devolvieron con cambios. */
@@ -124,6 +167,7 @@ export const planView = {
   render(ctx) {
     const s = ctx.state, L = ctx.local;
     L.plMonth ??= today().slice(0, 7); L.plTab ??= 'cal';
+    if (window.__plTab) { L.plTab = window.__plTab; L.plMonth = today().slice(0, 7); delete window.__plTab; }
     const isStaff = isStaffUser();
     const all = planned(ctx);
     const badge = { rev: isStaff ? all.filter((r) => r.status === 'en_revision').length : all.filter((r) => r.status === 'cambios').length };
@@ -196,7 +240,7 @@ function calendarTab(ctx, rows, accs) {
   const sugAccs = (L.plAcc ? accs.filter((a) => a.id === L.plAcc) : accs.filter((a) => !L.plUnit || a.unit_id === L.plUnit)).slice(0, 6);
   const sug = sugAccs.map((a) => ({ a, b: bestHours(ctx, a.id) })).filter((x) => x.b.hours.length);
   return `<div class="cal pl-cal">${WEEKDAYS.map((w) => `<div class="cal-h">${w}</div>`).join('')}${cells.join('')}</div>
-    <p class="small muted pl-legend">Marcas en piezas vencidas: ${['cumplido', 'atrasado', 'no_cumplido', 'sin_aprobar'].map((k) => `<span><i class="pl-c" style="--cc:${COMP[k][1]}">${COMP[k][2]}</i> ${COMP[k][0]}</span>`).join(' ')}</p>
+    <p class="small muted pl-legend">Marcas en piezas vencidas: ${['cumplido', 'atrasado', 'no_cumplido'].map((k) => `<span><i class="pl-c" style="--cc:${COMP[k][1]}">${COMP[k][2]}</i> ${COMP[k][0]}</span>`).join(' ')}</p>
     <div class="card dcard" style="margin-top:14px"><h3>Horarios sugeridos por cuenta</h3>
       ${sug.length ? `<div class="pl-sug">${sug.map(({ a, b }) => `<div><div><span class="dot" style="background:${PLAT_COLOR[a.platform]}"></span> <b>${esc(a.handle)}</b> <span class="small muted">${PLATFORMS[a.platform]}</span></div>
         <div class="small">${b.hours.map((h) => `<span class="pill p-hi">${pad(h.h)}:00</span>`).join(' ')} ${b.days.length ? `<span class="muted">· mejores días: ${b.days.map((d) => d.w).join(', ')}</span>` : ''}</div></div>`).join('')}</div>
@@ -237,10 +281,10 @@ function reviewTab(ctx, all) {
 
 function complianceTab(ctx, rows) {
   const s = ctx.state, L = ctx.local; const isStaff = isStaffUser();
-  const comp = compliance(s, rows);
+  const comp = compliance(s, rows); const keepIds = new Set(planned(ctx).map((r) => r.id));
   const due = rows.filter((r) => { const k = comp.get(r.id)?.k; return k && !['programado', 'sin_datos'].includes(k); });
   const cnt = (xs, k) => xs.filter((r) => comp.get(r.id)?.k === k).length;
-  const stat = (xs) => { const n = xs.length; const ok = cnt(xs, 'cumplido'), late = cnt(xs, 'atrasado'), no = cnt(xs, 'no_cumplido'), sa = cnt(xs, 'sin_aprobar');
+  const stat = (xs) => { const n = xs.length; const ok = cnt(xs, 'cumplido'), late = cnt(xs, 'atrasado'), no = cnt(xs, 'no_cumplido'), sa = xs.filter((r) => comp.get(r.id)?.unapproved).length;
     const pct = n ? (ok + late) / n : null; const punt = n ? ok / n : null;
     const light = n < 3 ? ['Pocas piezas', '#9A948A'] : pct >= 0.85 ? ['Bien', '#2F7D5B'] : pct >= 0.6 ? ['Atención', '#D9A21B'] : ['Crítico', '#C2412D'];
     return { n, ok, late, no, sa, pct, punt, light }; };
@@ -255,25 +299,26 @@ function complianceTab(ctx, rows) {
   const real = (s.posts || []).filter((p) => accSet.has(p.account_id) && p.published_at.startsWith(L.plMonth) && p.published_at < t0);
   const usedIds = new Set([...comp.values()].map((c) => c.post?.id).filter(Boolean));
   const fmts = [...new Set([...due.map((r) => r.format || 'otro'), ...real.map((p) => p.format || 'otro')])];
-  const typeTbl = fmts.length ? `<div class="card dcard"><h3>Por tipo de contenido</h3><div class="pl-ctbl-wrap"><table class="tbl pl-ctbl"><thead><tr><th>Tipo</th><th>Planificadas (aprobadas, vencidas)</th><th>Publicadas del plan</th><th>De ellas, con otro formato</th><th>Cumplimiento</th><th>Publicaciones reales del mes</th><th>Fuera del plan</th></tr></thead><tbody>
-    ${fmts.map((f) => { const xs = due.filter((r) => (r.format || 'otro') === f && !['sin_aprobar'].includes(comp.get(r.id).k)); const pub = xs.filter((r) => ['cumplido', 'atrasado'].includes(comp.get(r.id).k)); const otro = pub.filter((r) => comp.get(r.id).fmtOk === false).length;
+  const typeTbl = fmts.length ? `<div class="card dcard"><h3>Por tipo de contenido</h3><div class="pl-ctbl-wrap"><table class="tbl pl-ctbl"><thead><tr><th>Tipo</th><th>Planificadas (vencidas)</th><th>Publicadas del plan</th><th>De ellas, con otro formato</th><th>Cumplimiento</th><th>Publicaciones reales del mes</th><th>Fuera del plan</th></tr></thead><tbody>
+    ${fmts.map((f) => { const xs = due.filter((r) => (r.format || 'otro') === f); const pub = xs.filter((r) => ['cumplido', 'atrasado'].includes(comp.get(r.id).k)); const otro = pub.filter((r) => comp.get(r.id).fmtOk === false).length;
       const rp = real.filter((p) => (p.format || 'otro') === f); const fuera = rp.filter((p) => !usedIds.has(p.id)).length; const pc = xs.length ? pub.length / xs.length : null;
       const col = pc === null ? '#9A948A' : pc >= 0.85 ? '#2F7D5B' : pc >= 0.6 ? '#D9A21B' : '#C2412D';
       return `<tr><td><span class="pr-fmt" style="--fc:${FORMAT_COLOR[f] || '#999'}">${esc(FORMATS[f] || f)}</span></td><td>${xs.length}</td><td>${pub.length}</td><td>${otro}</td><td><b style="color:${col}">${pctTxt(pc)}</b></td><td>${rp.length}</td><td>${fuera}</td></tr>`; }).join('')}</tbody></table></div>
     <p class="small muted">"Fuera del plan" = publicaciones reales de esas cuentas en el mes que no corresponden a ninguna pieza planificada. Cuentan solo las cuentas que tienen plan en el filtro elegido.</p></div>` : '';
   const topicsIn = [...new Set(due.map((r) => r.topic).filter(Boolean))];
-  const fails = due.filter((r) => ['no_cumplido', 'atrasado', 'sin_aprobar'].includes(comp.get(r.id).k)).sort((a, b) => a.planned_date.localeCompare(b.planned_date));
+  const fails = due.filter((r) => ['no_cumplido', 'atrasado'].includes(comp.get(r.id).k)).sort((a, b) => a.planned_date.localeCompare(b.planned_date));
   const pend = rows.filter((r) => comp.get(r.id)?.k === 'sin_datos').length;
   const ym = L.plMonth;
-  return `<div class="kpis pl-kpis">${[['Piezas vencidas', T.n, ''], ['Publicadas a tiempo', T.ok, COMP.cumplido[1]], ['Atrasadas', T.late, COMP.atrasado[1]], ['No publicadas', T.no, COMP.no_cumplido[1]], ['Sin aprobar a tiempo', T.sa, COMP.sin_aprobar[1]]].map(([l, v, c]) => `<div class="card kpi"><div class="kpi-l">${l}</div><div class="kpi-v" style="${c ? `color:${c}` : ''}">${v}</div></div>`).join('')}
+  return `<div class="kpis pl-kpis">${[['Piezas vencidas', T.n, ''], ['Publicadas a tiempo', T.ok, COMP.cumplido[1]], ['Atrasadas', T.late, COMP.atrasado[1]], ['No publicadas', T.no, COMP.no_cumplido[1]], ['Llegaron sin aprobar', T.sa, COMP.sin_aprobar[1]]].map(([l, v, c]) => `<div class="card kpi"><div class="kpi-l">${l}</div><div class="kpi-v" style="${c ? `color:${c}` : ''}">${v}</div></div>`).join('')}
     <div class="card kpi"><div class="kpi-l">Cumplimiento</div><div class="kpi-v" style="color:${T.light[1]}">${pctTxt(T.pct)}</div><div class="small muted">Puntualidad ${pctTxt(T.punt)}</div></div></div>
     ${T.n === 0 ? `<div class="card dcard"><p class="muted">En ${monthLabel(ym)} no hay piezas con fecha vencida que estuvieran planificadas (las ideas no cuentan como compromiso).</p></div>` : ''}
     ${isStaff ? `<div class="pl-stack">${table('Por creador', (r) => r.creator_id, (k) => crName(s, k))}${table('Por facultad', (r) => r.unit_id || s.accounts.find((a) => a.id === r.account_id)?.unit_id, (k) => unitName(s, k) || 'Sin facultad')}</div>` : ''}
+    <div class="card dcard" style="margin-bottom:14px"><h3>Mes a mes</h3>${historyTable(s, (r) => keepIds.has(r.id))}<p class="small muted">Con los filtros elegidos. Muestra cada plan tal como está hoy; los ajustes posteriores quedan en el historial de cada pieza.</p></div>
     <div class="pl-stack" style="margin-top:14px">${typeTbl}${topicsIn.length ? table('Por categoría (tema)', (r) => r.topic || '', (k) => k || 'Sin categoría') : ''}</div>
     <div class="card dcard" style="margin-top:14px"><h3>Lo que no se cumplió <span class="muted">(${fails.length})</span></h3>
       ${fails.map((r) => { const c = comp.get(r.id); const cc = COMP[c.k];
         return pieceRow(s, r, `<span class="pl-cs" style="--cc:${cc[1]}">${cc[0]}${c.k === 'atrasado' ? ` · ${c.late} día${c.late > 1 ? 's' : ''} tarde` : ''}${c.fmtOk === false ? ` · salió como ${esc(FORMATS[c.post.format] || c.post.format)}` : ''}</span>${isStaff ? `<span class="small muted">${esc(crName(s, r.creator_id))}</span>` : ''}${c.post?.url && /^https?:\/\//.test(c.post.url) ? `<a href="${esc(c.post.url)}" target="_blank" rel="noopener" class="small">ver post ↗</a>` : ''}`); }).join('') || '<p class="muted small">Todo lo vencido se publicó a tiempo.</p>'}</div>
-    <p class="small muted">Cómo se calcula: cada pieza <b>aprobada</b> con fecha pasada se busca entre las publicaciones sincronizadas de la misma cuenta. A tiempo = publicada el día planeado o un día antes; atrasada = de 1 a 7 días después; no publicada = nada en esa ventana. "Sin aprobar a tiempo" = la fecha pasó y la pieza seguía en producción o en revisión. Si se publicó en otra cuenta o fuera de la ventana, no se detecta.${pend ? ` ${pend} pieza${pend > 1 ? 's' : ''} de ayer u hoy esperan la próxima sincronización.` : ''}</p>`;
+    <p class="small muted">Cómo se calcula: cada pieza con fecha pasada se busca entre las publicaciones sincronizadas de la misma cuenta. Cuenta todo lo planificado con fecha (las ideas no): si marketing pidió ajustes y no se hicieron, el plan sigue vigente y se evalúa igual; "llegaron sin aprobar" solo lo señala. A tiempo = publicada el día planeado o un día antes; atrasada = de 1 a 7 días después; no publicada = nada en esa ventana. Si se publicó en otra cuenta o fuera de la ventana, no se detecta.${pend ? ` ${pend} pieza${pend > 1 ? 's' : ''} de ayer u hoy esperan la próxima sincronización.` : ''}</p>`;
 }
 
 /** Formulario de una pieza, con el flujo de revisión según el rol. */
