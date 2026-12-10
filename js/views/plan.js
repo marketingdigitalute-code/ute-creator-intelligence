@@ -14,7 +14,9 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.g
 export const STATUS = { idea: ['Idea', '#9A948A'], borrador: ['En producción', '#D97745'], en_revision: ['En revisión', '#7B5EA7'], cambios: ['Cambios pedidos', '#C2412D'], aprobado: ['Aprobado', '#0F4495'], publicado: ['Publicado', '#2F7D5B'] };
 export const COMP = { cumplido: ['A tiempo', '#2F7D5B', '✓'], atrasado: ['Atrasado', '#D9A21B', '!'], no_cumplido: ['No publicado', '#C2412D', '✕'], sin_aprobar: ['Sin aprobar a tiempo', '#9A948A', '?'], sin_datos: ['Sin datos aún', '#9A948A', '…'], programado: ['Programado', '#6E8BC0', ''] };
 const ACT = { enviado: 'Envió a revisión', aprobado: 'Aprobó', cambios: 'Pidió cambios', comentario: 'Comentó', editado: 'Editó' };
-const CONTENT = ['title', 'account_id', 'format', 'planned_date', 'planned_time', 'copy', 'script', 'funnel_stage'];
+const CONTENT = ['title', 'topic', 'account_id', 'format', 'planned_date', 'planned_time', 'copy', 'script', 'funnel_stage'];
+const TOPICS = ['Admisiones y oferta académica', 'Vida estudiantil', 'Académico / educativo', 'Logros y reconocimientos', 'Eventos', 'Institucional', 'Investigación y vinculación', 'Tendencia / entretenimiento'];
+const topicsOf = (s) => [...new Set([...TOPICS, ...(s.content_plan || []).map((r) => r.topic), ...(s.posts || []).map((p) => p.topic)].filter(Boolean))];
 const isStaffUser = () => store.user.role !== 'creador';
 const dd = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
 const dshort = (d) => (d ? `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1].slice(0, 3)}` : '—');
@@ -66,7 +68,7 @@ export function compliance(s, rows, lastSync = store.lastUpdate?.()) {
   for (const p of s.posts || []) { if (!p.account_id || !p.published_at) continue; if (!byAcc.has(p.account_id)) byAcc.set(p.account_id, []); byAcc.get(p.account_id).push(p); }
   const res = (r, p) => { const d = dd(r.planned_date, p.published_at.slice(0, 10));
     const hd = d === 0 && r.planned_time && p.published_time ? Math.round(((+p.published_time.slice(0, 2) * 60 + +p.published_time.slice(3, 5)) - (+r.planned_time.slice(0, 2) * 60 + +r.planned_time.slice(3, 5))) / 6) / 10 : null;
-    return { k: d <= 0 ? 'cumplido' : 'atrasado', post: p, late: Math.max(0, d), hourDiff: hd }; };
+    return { k: d <= 0 ? 'cumplido' : 'atrasado', post: p, late: Math.max(0, d), hourDiff: hd, fmtOk: !r.format || p.format === r.format }; };
   const xs = [...rows].sort((a, b) => (a.planned_date + (a.planned_time || '')).localeCompare(b.planned_date + (b.planned_time || '')));
   for (const r of xs) if (r.post_id) { const p = (s.posts || []).find((x) => x.id === r.post_id); if (p) { used.add(p.id); out.set(r.id, res(r, p)); } }
   const tm = (x) => (x ? +x.slice(0, 2) * 60 + +x.slice(3, 5) : 720);
@@ -248,6 +250,18 @@ function complianceTab(ctx, rows) {
     const lines = [...g.entries()].map(([k, xs]) => ({ k, st: stat(xs) })).sort((a, b) => (a.st.pct ?? 2) - (b.st.pct ?? 2));
     return `<div class="card dcard"><h3>${title}</h3>${lines.length ? `<div class="pl-ctbl-wrap"><table class="tbl pl-ctbl"><thead><tr><th></th><th>Vencidas</th><th>A tiempo</th><th>Atrasadas</th><th>No publicadas</th><th>Sin aprobar</th><th>Cumplimiento</th></tr></thead><tbody>
       ${lines.map(({ k, st }) => `<tr><td><i class="dot" style="background:${st.light[1]}" title="${st.light[0]}"></i> ${esc(nameOf(k))}</td><td>${st.n}</td><td>${st.ok}</td><td>${st.late}</td><td><b>${st.no}</b></td><td>${st.sa}</td><td><b style="color:${st.light[1]}">${pctTxt(st.pct)}</b> <span class="small muted">${st.light[0]}</span></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted small">Sin piezas vencidas en este mes.</p>'}</div>`; };
+  // Por tipo de contenido: lo aprobado y vencido frente a lo realmente publicado en las cuentas con plan.
+  const accSet = new Set(rows.map((r) => r.account_id)); const t0 = today();
+  const real = (s.posts || []).filter((p) => accSet.has(p.account_id) && p.published_at.startsWith(L.plMonth) && p.published_at < t0);
+  const usedIds = new Set([...comp.values()].map((c) => c.post?.id).filter(Boolean));
+  const fmts = [...new Set([...due.map((r) => r.format || 'otro'), ...real.map((p) => p.format || 'otro')])];
+  const typeTbl = fmts.length ? `<div class="card dcard"><h3>Por tipo de contenido</h3><div class="pl-ctbl-wrap"><table class="tbl pl-ctbl"><thead><tr><th>Tipo</th><th>Planificadas (aprobadas, vencidas)</th><th>Publicadas del plan</th><th>De ellas, con otro formato</th><th>Cumplimiento</th><th>Publicaciones reales del mes</th><th>Fuera del plan</th></tr></thead><tbody>
+    ${fmts.map((f) => { const xs = due.filter((r) => (r.format || 'otro') === f && !['sin_aprobar'].includes(comp.get(r.id).k)); const pub = xs.filter((r) => ['cumplido', 'atrasado'].includes(comp.get(r.id).k)); const otro = pub.filter((r) => comp.get(r.id).fmtOk === false).length;
+      const rp = real.filter((p) => (p.format || 'otro') === f); const fuera = rp.filter((p) => !usedIds.has(p.id)).length; const pc = xs.length ? pub.length / xs.length : null;
+      const col = pc === null ? '#9A948A' : pc >= 0.85 ? '#2F7D5B' : pc >= 0.6 ? '#D9A21B' : '#C2412D';
+      return `<tr><td><span class="pr-fmt" style="--fc:${FORMAT_COLOR[f] || '#999'}">${esc(FORMATS[f] || f)}</span></td><td>${xs.length}</td><td>${pub.length}</td><td>${otro}</td><td><b style="color:${col}">${pctTxt(pc)}</b></td><td>${rp.length}</td><td>${fuera}</td></tr>`; }).join('')}</tbody></table></div>
+    <p class="small muted">"Fuera del plan" = publicaciones reales de esas cuentas en el mes que no corresponden a ninguna pieza planificada. Cuentan solo las cuentas que tienen plan en el filtro elegido.</p></div>` : '';
+  const topicsIn = [...new Set(due.map((r) => r.topic).filter(Boolean))];
   const fails = due.filter((r) => ['no_cumplido', 'atrasado', 'sin_aprobar'].includes(comp.get(r.id).k)).sort((a, b) => a.planned_date.localeCompare(b.planned_date));
   const pend = rows.filter((r) => comp.get(r.id)?.k === 'sin_datos').length;
   const ym = L.plMonth;
@@ -255,9 +269,10 @@ function complianceTab(ctx, rows) {
     <div class="card kpi"><div class="kpi-l">Cumplimiento</div><div class="kpi-v" style="color:${T.light[1]}">${pctTxt(T.pct)}</div><div class="small muted">Puntualidad ${pctTxt(T.punt)}</div></div></div>
     ${T.n === 0 ? `<div class="card dcard"><p class="muted">En ${monthLabel(ym)} no hay piezas con fecha vencida que estuvieran planificadas (las ideas no cuentan como compromiso).</p></div>` : ''}
     ${isStaff ? `<div class="pl-stack">${table('Por creador', (r) => r.creator_id, (k) => crName(s, k))}${table('Por facultad', (r) => r.unit_id || s.accounts.find((a) => a.id === r.account_id)?.unit_id, (k) => unitName(s, k) || 'Sin facultad')}</div>` : ''}
+    <div class="pl-stack" style="margin-top:14px">${typeTbl}${topicsIn.length ? table('Por categoría (tema)', (r) => r.topic || '', (k) => k || 'Sin categoría') : ''}</div>
     <div class="card dcard" style="margin-top:14px"><h3>Lo que no se cumplió <span class="muted">(${fails.length})</span></h3>
       ${fails.map((r) => { const c = comp.get(r.id); const cc = COMP[c.k];
-        return pieceRow(s, r, `<span class="pl-cs" style="--cc:${cc[1]}">${cc[0]}${c.k === 'atrasado' ? ` · ${c.late} día${c.late > 1 ? 's' : ''} tarde` : ''}</span>${isStaff ? `<span class="small muted">${esc(crName(s, r.creator_id))}</span>` : ''}${c.post?.url && /^https?:\/\//.test(c.post.url) ? `<a href="${esc(c.post.url)}" target="_blank" rel="noopener" class="small">ver post ↗</a>` : ''}`); }).join('') || '<p class="muted small">Todo lo vencido se publicó a tiempo.</p>'}</div>
+        return pieceRow(s, r, `<span class="pl-cs" style="--cc:${cc[1]}">${cc[0]}${c.k === 'atrasado' ? ` · ${c.late} día${c.late > 1 ? 's' : ''} tarde` : ''}${c.fmtOk === false ? ` · salió como ${esc(FORMATS[c.post.format] || c.post.format)}` : ''}</span>${isStaff ? `<span class="small muted">${esc(crName(s, r.creator_id))}</span>` : ''}${c.post?.url && /^https?:\/\//.test(c.post.url) ? `<a href="${esc(c.post.url)}" target="_blank" rel="noopener" class="small">ver post ↗</a>` : ''}`); }).join('') || '<p class="muted small">Todo lo vencido se publicó a tiempo.</p>'}</div>
     <p class="small muted">Cómo se calcula: cada pieza <b>aprobada</b> con fecha pasada se busca entre las publicaciones sincronizadas de la misma cuenta. A tiempo = publicada el día planeado o un día antes; atrasada = de 1 a 7 días después; no publicada = nada en esa ventana. "Sin aprobar a tiempo" = la fecha pasó y la pieza seguía en producción o en revisión. Si se publicó en otra cuenta o fuera de la ventana, no se detecta.${pend ? ` ${pend} pieza${pend > 1 ? 's' : ''} de ayer u hoy esperan la próxima sincronización.` : ''}</p>`;
 }
 
@@ -266,7 +281,7 @@ function openEditor(ctx, r0) {
   const s = ctx.state, L = ctx.local;
   const accs = myAccounts(ctx);
   const isNew = !r0.id;
-  const r = { status: 'idea', platform: '', format: 'reel', planned_time: '', title: '', copy: '', script: '', funnel_stage: '', account_id: L.plAcc || (accs.length === 1 ? accs[0].id : ''), creator_id: store.user.creator_id || '', ...r0 };
+  const r = { status: 'idea', platform: '', format: 'reel', planned_time: '', title: '', topic: '', copy: '', script: '', funnel_stage: '', account_id: L.plAcc || (accs.length === 1 ? accs[0].id : ''), creator_id: store.user.creator_id || '', ...r0 };
   const orig = { ...r };
   if (!r.platform && r.account_id) r.platform = s.accounts.find((a) => a.id === r.account_id)?.platform || '';
   const isStaff = isStaffUser();
@@ -287,8 +302,9 @@ function openEditor(ctx, r0) {
     ${cc && comp.k !== 'programado' ? `<div class="pl-note" style="border-color:${cc[1]}"><b style="color:${cc[1]}">${cc[0]}${comp.k === 'atrasado' ? ` · ${comp.late} día${comp.late > 1 ? 's' : ''} tarde` : ''}</b>${comp.post ? `<p>Publicación encontrada: ${dshort(comp.post.published_at)} ${esc(comp.post.published_time || '')}${comp.hourDiff ? ` (${comp.hourDiff > 0 ? '+' : ''}${comp.hourDiff} h frente a lo planeado)` : ''} · ${esc((comp.post.title || '').slice(0, 80))} ${comp.post.url && /^https?:\/\//.test(comp.post.url) ? `<a href="${esc(comp.post.url)}" target="_blank" rel="noopener">ver ↗</a>` : ''}</p>` : ''}</div>` : ''}
     <form class="pl-form" id="plForm">
       <label class="pl-wide">Idea o título <input class="input" name="title" required maxlength="140" value="${esc(r.title)}" placeholder="Ej.: Un día en el laboratorio de Gastronomía"></label>
+      <label>Categoría (tema) <input class="input" name="topic" list="plTopics" maxlength="60" value="${esc(r.topic || '')}" placeholder="Elegir o escribir…"><datalist id="plTopics">${topicsOf(s).map((t) => `<option value="${esc(t)}">`).join('')}</datalist></label>
       <label>Cuenta <select class="input" name="account_id" required><option value="">Elegir…</option>${s.units.filter((u) => accs.some((x) => x.unit_id === u.id)).map((u) => `<optgroup label="${esc(unitName(s, u.id))}">${accs.filter((x) => x.unit_id === u.id).map((x) => `<option value="${esc(x.id)}" ${r.account_id === x.id ? 'selected' : ''}>${esc(accLabel(x))}</option>`).join('')}</optgroup>`).join('')}${accs.filter((x) => !x.unit_id).map((x) => `<option value="${esc(x.id)}" ${r.account_id === x.id ? 'selected' : ''}>${esc(accLabel(x))}</option>`).join('')}</select></label>
-      <label>Formato <select class="input" name="format">${Object.entries(FORMATS).map(([k, l]) => `<option value="${k}" ${r.format === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Tipo de contenido <select class="input" name="format">${Object.entries(FORMATS).map(([k, l]) => `<option value="${k}" ${r.format === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label>Fecha <input class="input" type="date" name="planned_date" required value="${esc(r.planned_date || '')}"></label>
       <label>Hora <input class="input" type="time" name="planned_time" value="${esc(r.planned_time || '')}">
         ${b && b.hours.length ? `<span class="pl-hint">Sugeridas${b.byFormat ? ` para ${esc((FORMATS[r.format] || '').toLowerCase())}` : ''}: ${b.hours.map((h) => `<button type="button" class="pill p-hi" data-hour="${pad(h.h)}:00">${pad(h.h)}:00</button>`).join(' ')}</span>` : a ? '<span class="pl-hint">Sin historial suficiente para sugerir hora.</span>' : ''}</label>
@@ -320,7 +336,7 @@ function openEditor(ctx, r0) {
       if (!f.reportValidity()) return null;
       const acc = s.accounts.find((x) => x.id === r.account_id);
       if (!acc) { toast('Elija una cuenta'); return null; }
-      const row = { id: r.id, title: r.title.trim(), account_id: acc.id, platform: acc.platform, unit_id: acc.unit_id || null, format: r.format || null, planned_date: r.planned_date, planned_time: r.planned_time || null,
+      const row = { id: r.id, title: r.title.trim(), topic: (r.topic || '').trim() || null, account_id: acc.id, platform: acc.platform, unit_id: acc.unit_id || null, format: r.format || null, planned_date: r.planned_date, planned_time: r.planned_time || null,
         funnel_stage: r.funnel_stage || null, status: (f.status.disabled ? orig.status : r.status) || 'idea', copy: r.copy || null, script: r.script || null, creator_id: (isStaff ? r.creator_id : (orig.creator_id || store.user.creator_id)) || null };
       const changed = !isNew && CONTENT.filter((k) => String(row[k] ?? '') !== String(orig[k] ?? ''));
       if (locked && changed.length) { row.status = 'en_revision'; row.submitted_at = new Date().toISOString(); }
@@ -330,7 +346,7 @@ function openEditor(ctx, r0) {
         if (!isNew) {
           if (locked && changed.length) await store.planEvent(id, 'enviado', 'Modificó una pieza aprobada').catch(() => {});
           else if (isStaff && row.status !== orig.status && ['aprobado', 'cambios', 'en_revision'].includes(row.status)) await store.planEvent(id, { aprobado: 'aprobado', cambios: 'cambios', en_revision: 'enviado' }[row.status]).catch(() => {});
-          else if (changed.length) await store.planEvent(id, 'editado', changed.map((k) => ({ title: 'título', account_id: 'cuenta', format: 'formato', planned_date: 'fecha', planned_time: 'hora', copy: 'copy', script: 'guion', funnel_stage: 'embudo' }[k])).join(', ')).catch(() => {});
+          else if (changed.length) await store.planEvent(id, 'editado', changed.map((k) => ({ title: 'título', topic: 'categoría', account_id: 'cuenta', format: 'formato', planned_date: 'fecha', planned_time: 'hora', copy: 'copy', script: 'guion', funnel_stage: 'embudo' }[k])).join(', ')).catch(() => {});
         }
         ctx.local.plMonth = row.planned_date.slice(0, 7);
         if (locked && changed.length) toast('Guardado. Volvió a revisión de marketing.');
@@ -356,7 +372,7 @@ function reviewDeck(ctx, rows0) {
   const ov = document.createElement('div'); ov.className = 'pr-overlay rv-overlay';
   const slide = (r, i) => { const a = s.accounts.find((x) => x.id === r.account_id);
     return `<section class="pr-slide rv-slide" data-id="${esc(r.id)}"><div class="pr-piece">
-      <div class="pr-meta"><span class="pr-n">${i + 1}/${rows.length}</span><span><i class="dot" style="background:${PLAT_COLOR[r.platform]}"></i> ${esc(PLATFORMS[r.platform] || '')} · ${esc(a?.handle || '')}</span><span class="pr-fmt" style="--fc:${FORMAT_COLOR[r.format] || '#999'}">${esc(FORMATS[r.format] || '')}</span>${r.funnel_stage ? `<span>${esc(FUNNEL[r.funnel_stage])}</span>` : ''}<span>${esc(crName(s, r.creator_id))}</span><span class="rv-state"></span></div>
+      <div class="pr-meta"><span class="pr-n">${i + 1}/${rows.length}</span><span><i class="dot" style="background:${PLAT_COLOR[r.platform]}"></i> ${esc(PLATFORMS[r.platform] || '')} · ${esc(a?.handle || '')}</span><span class="pr-fmt" style="--fc:${FORMAT_COLOR[r.format] || '#999'}">${esc(FORMATS[r.format] || '')}</span>${r.topic ? `<span>${esc(r.topic)}</span>` : ''}${r.funnel_stage ? `<span>${esc(FUNNEL[r.funnel_stage])}</span>` : ''}<span>${esc(crName(s, r.creator_id))}</span><span class="rv-state"></span></div>
       <input class="rv-title" name="title" value="${esc(r.title)}" aria-label="Título">
       <div class="rv-when"><label>Fecha <input type="date" name="planned_date" value="${esc(r.planned_date)}"></label><label>Hora <input type="time" name="planned_time" value="${esc(r.planned_time || '')}"></label>${(() => { const b = a ? bestHours(ctx, a.id, r.format) : null; return b && b.hours.length ? `<span class="small">Sugeridas: ${b.hours.map((h) => `${pad(h.h)}:00`).join(', ')}</span>` : ''; })()}</div>
       <div class="pr-cols"><div><h3>Copy</h3><textarea name="copy" rows="9">${esc(r.copy || '')}</textarea></div><div><h3>Guion</h3><textarea name="script" rows="9">${esc(r.script || '')}</textarea></div></div>
@@ -413,9 +429,9 @@ function approvalDoc(ctx, rows0) {
   <div class="pd-doc">
     <header class="pd-head"><div><p class="pd-k">Universidad UTE · Plan de contenido</p><h1>${esc(units.join(', ') || 'Plan de contenido')}</h1><p>${esc(months.join(', '))} · Creador${crs.length > 1 ? 'es' : ''}: ${esc(crs.join(', '))}</p></div>
       <div class="pd-meta">Generado ${when(new Date().toISOString())}<br>por ${esc(store.user.name || '')}<br>${rows.length} piezas</div></header>
-    <table class="pd-tbl"><thead><tr><th>#</th><th>Fecha</th><th>Hora</th><th>Red · cuenta</th><th>Formato</th><th>Pieza</th><th>Estado</th><th>OK</th></tr></thead><tbody>
-      ${rows.map((r, i) => { const a = s.accounts.find((x) => x.id === r.account_id); return `<tr><td>${i + 1}</td><td>${dfmt(r.planned_date)}</td><td>${esc(r.planned_time || '—')}</td><td>${esc(PLATFORMS[r.platform] || '')} · ${esc(a?.handle || '')}</td><td>${esc(FORMATS[r.format] || '')}</td><td><b>${esc(r.title)}</b></td><td>${esc((STATUS[r.status] || STATUS.idea)[0])}</td><td class="pd-box">☐</td></tr>`; }).join('')}</tbody></table>
-    ${rows.map((r, i) => { const a = s.accounts.find((x) => x.id === r.account_id); return `<section class="pd-piece"><h2>${i + 1}. ${esc(r.title)}</h2><p class="pd-sub">${dfmt(r.planned_date)}${r.planned_time ? ` · ${esc(r.planned_time)}` : ''} · ${esc(PLATFORMS[r.platform] || '')} · ${esc(a?.handle || '')} · ${esc(FORMATS[r.format] || '')}${r.funnel_stage ? ` · ${esc(FUNNEL[r.funnel_stage])}` : ''}</p>
+    <table class="pd-tbl"><thead><tr><th>#</th><th>Fecha</th><th>Hora</th><th>Red · cuenta</th><th>Tipo</th><th>Categoría</th><th>Pieza</th><th>Estado</th><th>OK</th></tr></thead><tbody>
+      ${rows.map((r, i) => { const a = s.accounts.find((x) => x.id === r.account_id); return `<tr><td>${i + 1}</td><td>${dfmt(r.planned_date)}</td><td>${esc(r.planned_time || '—')}</td><td>${esc(PLATFORMS[r.platform] || '')} · ${esc(a?.handle || '')}</td><td>${esc(FORMATS[r.format] || '')}</td><td>${esc(r.topic || '—')}</td><td><b>${esc(r.title)}</b></td><td>${esc((STATUS[r.status] || STATUS.idea)[0])}</td><td class="pd-box">☐</td></tr>`; }).join('')}</tbody></table>
+    ${rows.map((r, i) => { const a = s.accounts.find((x) => x.id === r.account_id); return `<section class="pd-piece"><h2>${i + 1}. ${esc(r.title)}</h2><p class="pd-sub">${dfmt(r.planned_date)}${r.planned_time ? ` · ${esc(r.planned_time)}` : ''} · ${esc(PLATFORMS[r.platform] || '')} · ${esc(a?.handle || '')} · ${esc(FORMATS[r.format] || '')}${r.topic ? ` · ${esc(r.topic)}` : ''}${r.funnel_stage ? ` · ${esc(FUNNEL[r.funnel_stage])}` : ''}</p>
       <div class="pd-cols"><div><h3>Copy</h3><p class="pd-text">${esc(r.copy || 'Sin copy todavía.')}</p></div><div><h3>Guion</h3><p class="pd-text">${esc(r.script || 'Sin guion todavía.')}</p></div></div>
       ${r.review_note ? `<p class="pd-obs"><b>Observación de marketing:</b> ${esc(r.review_note)}</p>` : ''}<p class="pd-line">Observaciones: ______________________________________________ &nbsp; ☐ Aprobada &nbsp; ☐ Cambios</p></section>`; }).join('')}
     <footer class="pd-sign"><div><span></span>Elaborado por (creador)<br>Fecha:</div><div><span></span>Aprobado por (marketing)<br>Fecha:</div></footer>
@@ -439,7 +455,7 @@ function present(ctx) {
   const agenda = `<section class="pr-slide"><div><p class="pr-kicker">Calendario</p><table class="pr-agenda">${rows.map((r) => { const a = s.accounts.find((x) => x.id === r.account_id); return `<tr><td>${dfmt(r.planned_date)}</td><td>${esc(r.planned_time || '')}</td><td><i class="dot" style="background:${PLAT_COLOR[r.platform]}"></i> ${esc(a?.handle || '')}</td><td>${esc(FORMATS[r.format] || '')}</td><td><b>${esc(r.title)}</b></td><td>${esc((STATUS[r.status] || STATUS.idea)[0])}</td></tr>`; }).join('')}</table></div></section>`;
   const slides = rows.map((r, i) => { const a = s.accounts.find((x) => x.id === r.account_id); const cr = s.creators.find((c) => c.id === r.creator_id);
     return `<section class="pr-slide"><div class="pr-piece">
-      <div class="pr-meta"><span class="pr-n">${i + 1}/${rows.length}</span><span><i class="dot" style="background:${PLAT_COLOR[r.platform]}"></i> ${esc(PLATFORMS[r.platform] || '')} · ${esc(a?.handle || '')}</span><span class="pr-fmt" style="--fc:${FORMAT_COLOR[r.format] || '#999'}">${esc(FORMATS[r.format] || '')}</span><span>${dfmt(r.planned_date)}${r.planned_time ? ` · ${esc(r.planned_time)}` : ''}</span>${r.funnel_stage ? `<span>${esc(FUNNEL[r.funnel_stage])}</span>` : ''}${cr ? `<span>${esc(cr.name)}</span>` : ''}</div>
+      <div class="pr-meta"><span class="pr-n">${i + 1}/${rows.length}</span><span><i class="dot" style="background:${PLAT_COLOR[r.platform]}"></i> ${esc(PLATFORMS[r.platform] || '')} · ${esc(a?.handle || '')}</span><span class="pr-fmt" style="--fc:${FORMAT_COLOR[r.format] || '#999'}">${esc(FORMATS[r.format] || '')}</span><span>${dfmt(r.planned_date)}${r.planned_time ? ` · ${esc(r.planned_time)}` : ''}</span>${r.topic ? `<span>${esc(r.topic)}</span>` : ''}${r.funnel_stage ? `<span>${esc(FUNNEL[r.funnel_stage])}</span>` : ''}${cr ? `<span>${esc(cr.name)}</span>` : ''}</div>
       <h1>${esc(r.title)}</h1>
       <div class="pr-cols">${r.copy ? `<div><h3>Copy</h3><p class="pr-text">${esc(r.copy)}</p></div>` : ''}${r.script ? `<div><h3>Guion</h3><p class="pr-text">${esc(r.script)}</p></div>` : ''}${!r.copy && !r.script ? '<p class="muted">Sin copy ni guion todavía.</p>' : ''}</div></div></section>`; }).join('');
   const ov = document.createElement('div'); ov.className = 'pr-overlay';

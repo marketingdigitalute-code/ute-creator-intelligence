@@ -3,6 +3,8 @@
 -- El creador no puede aprobar; si edita una pieza aprobada, vuelve a revisión automáticamente.
 alter table content_plan drop constraint if exists content_plan_status_check;
 alter table content_plan add constraint content_plan_status_check check (status in ('idea','borrador','en_revision','cambios','aprobado','publicado'));
+-- Categoría temática de la pieza (pilar de contenido), además del formato
+alter table content_plan add column if not exists topic text;
 alter table content_plan add column if not exists review_note text;
 alter table content_plan add column if not exists reviewed_by_name text;
 alter table content_plan add column if not exists reviewed_at timestamptz;
