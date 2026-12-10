@@ -1,6 +1,8 @@
 // Planificación de contenido: calendario de piezas planeadas (fecha, hora, red, cuenta, formato, copy y guion),
 // horarios sugeridos según el historial de cada cuenta y un modo "Presentar" para mostrar el plan a la facultad.
 // Lo que ve cada creador lo filtra la base (RLS): solo sus cuentas y lo planeado a su nombre.
+// Flujo: Idea / En producción → (creador) Enviar a revisión → (equipo) Aprobar o Pedir cambios → Publicado.
+// Cumplimiento: cada pieza aprobada con fecha vencida se cruza con las publicaciones reales sincronizadas de su cuenta.
 import { esc, ICONS, modal, toast, confirmBox, PLAT_COLOR, isNum } from '../ui/components.js';
 import { PLATFORMS, FORMATS, FORMAT_COLOR, FORMAT_SHORT, FUNNEL, WEEKDAYS, weekdayOf } from '../core/analytics.js';
 import { pageHead } from './shared.js';
@@ -9,7 +11,14 @@ import { store } from '../core/store.js';
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const pad = (n) => String(n).padStart(2, '0');
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
-export const STATUS = { idea: ['Idea', '#9A948A'], borrador: ['En producción', '#D97745'], aprobado: ['Aprobado', '#0F4495'], publicado: ['Publicado', '#2F7D5B'] };
+export const STATUS = { idea: ['Idea', '#9A948A'], borrador: ['En producción', '#D97745'], en_revision: ['En revisión', '#7B5EA7'], cambios: ['Cambios pedidos', '#C2412D'], aprobado: ['Aprobado', '#0F4495'], publicado: ['Publicado', '#2F7D5B'] };
+export const COMP = { cumplido: ['A tiempo', '#2F7D5B', '✓'], atrasado: ['Atrasado', '#D9A21B', '!'], no_cumplido: ['No publicado', '#C2412D', '✕'], sin_aprobar: ['Sin aprobar a tiempo', '#9A948A', '?'], sin_datos: ['Sin datos aún', '#9A948A', '…'], programado: ['Programado', '#6E8BC0', ''] };
+const ACT = { enviado: 'Envió a revisión', aprobado: 'Aprobó', cambios: 'Pidió cambios', comentario: 'Comentó', editado: 'Editó' };
+const CONTENT = ['title', 'account_id', 'format', 'planned_date', 'planned_time', 'copy', 'script', 'funnel_stage'];
+const isStaffUser = () => store.user.role !== 'creador';
+const dd = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
+const dshort = (d) => (d ? `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1].slice(0, 3)}` : '—');
+const when = (iso) => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? '' : `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const COPY_MAX = { instagram: 2200, facebook: 63206, tiktok: 2200 };
 const GUION = `GANCHO (0–3 s): ¿Qué se ve y se dice primero para que no deslicen?
 \nDESARROLLO (3–20 s): 2 o 3 ideas, una por toma.
@@ -49,54 +58,94 @@ function planned(ctx) {
     .sort((a, b) => (a.planned_date + (a.planned_time || '99')).localeCompare(b.planned_date + (b.planned_time || '99')));
 }
 
-function card(r, s) {
-  const a = s.accounts.find((x) => x.id === r.account_id); const st = STATUS[r.status] || STATUS.idea;
-  return `<button class="pl-card" data-plan="${esc(r.id)}" style="--pc:${PLAT_COLOR[r.platform] || '#999'};--sc:${st[1]}" title="${esc(`${r.title}\n${PLATFORMS[r.platform] || ''} · ${FORMATS[r.format] || ''} · ${a?.handle || ''}\n${st[0]}`)}">
-    <span class="pl-t">${esc(r.planned_time || '--:--')}</span><span class="pl-f" style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}">${FORMAT_SHORT[r.format] || '·'}</span><span class="pl-n">${esc(r.title)}</span><i class="pl-s" title="${st[0]}"></i></button>`;
+/** Cruza cada pieza con las publicaciones reales de su cuenta. Solo las aprobadas son compromiso; las ideas no cuentan.
+ *  A tiempo: publicada el día planeado (o un día antes). Atrasado: 1 a 7 días después. No publicado: nada en esa ventana. */
+export function compliance(s, rows, lastSync = store.lastUpdate?.()) {
+  const t = today(); const used = new Set(); const out = new Map();
+  const byAcc = new Map();
+  for (const p of s.posts || []) { if (!p.account_id || !p.published_at) continue; if (!byAcc.has(p.account_id)) byAcc.set(p.account_id, []); byAcc.get(p.account_id).push(p); }
+  const res = (r, p) => { const d = dd(r.planned_date, p.published_at.slice(0, 10));
+    const hd = d === 0 && r.planned_time && p.published_time ? Math.round(((+p.published_time.slice(0, 2) * 60 + +p.published_time.slice(3, 5)) - (+r.planned_time.slice(0, 2) * 60 + +r.planned_time.slice(3, 5))) / 6) / 10 : null;
+    return { k: d <= 0 ? 'cumplido' : 'atrasado', post: p, late: Math.max(0, d), hourDiff: hd }; };
+  const xs = [...rows].sort((a, b) => (a.planned_date + (a.planned_time || '')).localeCompare(b.planned_date + (b.planned_time || '')));
+  for (const r of xs) if (r.post_id) { const p = (s.posts || []).find((x) => x.id === r.post_id); if (p) { used.add(p.id); out.set(r.id, res(r, p)); } }
+  const tm = (x) => (x ? +x.slice(0, 2) * 60 + +x.slice(3, 5) : 720);
+  const due = [];
+  for (const r of xs) {
+    if (out.has(r.id) || r.status === 'idea') continue;
+    if (r.planned_date >= t) { out.set(r.id, { k: 'programado' }); continue; }
+    if (!['aprobado', 'publicado'].includes(r.status)) { out.set(r.id, { k: 'sin_aprobar' }); continue; }
+    due.push(r);
+  }
+  // Dos pasadas: primero lo publicado el mismo día (o uno antes) para que una pieza atrasada no "robe" la publicación de otra puntual.
+  for (const [lo, hi] of [[-1, 0], [1, 7]]) {
+    for (const r of due) {
+      if (out.has(r.id)) continue;
+      const c = (byAcc.get(r.account_id) || []).filter((p) => !used.has(p.id)).map((p) => ({ p, d: dd(r.planned_date, p.published_at.slice(0, 10)) })).filter((x) => x.d >= lo && x.d <= hi)
+        .sort((a, b) => Math.abs(a.d) - Math.abs(b.d) || (b.p.format === r.format) - (a.p.format === r.format) || Math.abs(tm(a.p.published_time) - tm(r.planned_time)) - Math.abs(tm(b.p.published_time) - tm(r.planned_time)))[0];
+      if (c) { used.add(c.p.id); out.set(r.id, res(r, c.p)); }
+    }
+  }
+  for (const r of due) if (!out.has(r.id)) out.set(r.id, { k: lastSync && lastSync.slice(0, 10) <= r.planned_date ? 'sin_datos' : 'no_cumplido' });
+  return out;
 }
+
+/** Contador para el menú: el equipo ve lo que espera su aprobación; el creador, lo que le devolvieron con cambios. */
+export function planBadge(st = store.state) {
+  const xs = st.content_plan || [];
+  return isStaffUser() ? xs.filter((r) => r.status === 'en_revision').length : xs.filter((r) => r.status === 'cambios').length;
+}
+
+/** Pide un texto (observación). Devuelve null si se cancela. */
+function noteBox(title, text, okLabel, required = false, initial = '') {
+  return new Promise((res) => {
+    const m = modal(`<div class="modal-head"><h2>${esc(title)}</h2></div><p class="small muted">${text}</p><textarea class="input" id="nbT" rows="4" style="width:100%">${esc(initial)}</textarea>
+      <div class="row" style="justify-content:flex-end;margin-top:14px;gap:8px"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="nbOk">${esc(okLabel)}</button></div>`, { onClose: () => res(null) });
+    const ta = m.el.querySelector('#nbT'); ta.focus();
+    m.el.querySelector('#nbOk').onclick = () => { const v = ta.value.trim(); if (required && !v) { ta.classList.add('err'); ta.placeholder = 'Escriba qué hay que cambiar'; ta.focus(); return; } res(v); m.close(); };
+  });
+}
+
+const history = (s, id) => (s.plan_events || []).filter((e) => e.plan_id === id).sort((a, b) => (a.at < b.at ? 1 : -1));
+const histHtml = (s, id, max = 6) => { const h = history(s, id).slice(0, max); return h.length ? `<ul class="pl-hist">${h.map((e) => `<li><span>${when(e.at)}</span> <b>${esc(e.by_name || '')}</b> ${ACT[e.action] || e.action}${e.note ? `: “${esc(e.note)}”` : ''}</li>`).join('')}</ul>` : ''; };
+const reviewBox = (r) => (r.review_note && ['cambios', 'aprobado', 'en_revision'].includes(r.status) ? `<div class="pl-note ${r.status === 'cambios' ? 'warn' : ''}"><b>${r.status === 'cambios' ? 'Cambios pedidos' : 'Observación'}${r.reviewed_by_name ? ` por ${esc(r.reviewed_by_name)}` : ''}${r.reviewed_at ? ` · ${when(r.reviewed_at)}` : ''}</b><p>${esc(r.review_note)}</p></div>` : '');
+
+function card(r, s, comp) {
+  const a = s.accounts.find((x) => x.id === r.account_id); const st = STATUS[r.status] || STATUS.idea; const c = comp?.get(r.id); const cc = c && COMP[c.k];
+  return `<button class="pl-card ${r.status === 'cambios' ? 'is-cambios' : ''}" data-plan="${esc(r.id)}" style="--pc:${PLAT_COLOR[r.platform] || '#999'};--sc:${st[1]}" title="${esc(`${r.title}\n${PLATFORMS[r.platform] || ''} · ${FORMATS[r.format] || ''} · ${a?.handle || ''}\n${st[0]}${cc && c.k !== 'programado' ? ` · ${cc[0]}` : ''}`)}">
+    <span class="pl-t">${esc(r.planned_time || '--:--')}</span><span class="pl-f" style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}">${FORMAT_SHORT[r.format] || '·'}</span><span class="pl-n">${esc(r.title)}</span>${cc && cc[2] ? `<i class="pl-c" style="--cc:${cc[1]}" title="${cc[0]}">${cc[2]}</i>` : `<i class="pl-s" title="${st[0]}"></i>`}</button>`;
+}
+
+const TABS = () => (isStaffUser() ? [['cal', 'Calendario'], ['rev', 'Bandeja de aprobación'], ['cum', 'Cumplimiento']] : [['cal', 'Calendario'], ['rev', 'Mis envíos'], ['cum', 'Mi cumplimiento']]);
 
 export const planView = {
   render(ctx) {
     const s = ctx.state, L = ctx.local;
-    L.plMonth ??= today().slice(0, 7);
-    const ym = L.plMonth; const [y, m] = ym.split('-').map(Number);
-    const last = new Date(y, m, 0).getDate();
-    const rows = planned(ctx).filter((r) => r.planned_date.startsWith(ym));
-    const byDay = new Map(); for (const r of rows) { if (!byDay.has(r.planned_date)) byDay.set(r.planned_date, []); byDay.get(r.planned_date).push(r); }
-    const first = weekdayOf(`${ym}-01`);
-    const cells = [];
-    for (let i = 0; i < first; i++) cells.push('<div class="cal-cell off"></div>');
-    for (let d = 1; d <= last; d++) {
-      const key = `${ym}-${pad(d)}`; const xs = byDay.get(key) || [];
-      cells.push(`<div class="cal-cell pl-cell ${key === today() ? 'ref' : ''} ${key < today() ? 'past' : ''}" data-newday="${key}"><div class="cal-d"><b>${d}</b><button class="pl-add" data-newday="${key}" title="Planificar en este día" aria-label="Planificar el ${d}">+</button></div>${xs.map((r) => card(r, s)).join('')}</div>`);
-    }
+    L.plMonth ??= today().slice(0, 7); L.plTab ??= 'cal';
+    const isStaff = isStaffUser();
+    const all = planned(ctx);
+    const badge = { rev: isStaff ? all.filter((r) => r.status === 'en_revision').length : all.filter((r) => r.status === 'cambios').length };
     const accs = myAccounts(ctx);
     const unitsWith = s.units.filter((u) => accs.some((a) => a.unit_id === u.id));
-    const isStaff = store.user.role !== 'creador';
     const crs = isStaff ? s.creators.filter((c) => (s.content_plan || []).some((r) => r.creator_id === c.id) || (s.creator_accounts || []).some((x) => x.creator_id === c.id)) : [];
-    const cnt = (k) => rows.filter((r) => r.status === k).length;
-    const sumByPlat = Object.keys(PLATFORMS).map((p) => [p, rows.filter((r) => r.platform === p).length]).filter(([, n]) => n);
-    // Horarios sugeridos de las cuentas del filtro (o de todas las del usuario, hasta 6)
-    const sugAccs = (L.plAcc ? accs.filter((a) => a.id === L.plAcc) : accs.filter((a) => !L.plUnit || a.unit_id === L.plUnit)).slice(0, 6);
-    const sug = sugAccs.map((a) => ({ a, b: bestHours(ctx, a.id) })).filter((x) => x.b.hours.length);
-    return `${pageHead('Planificación', 'Arme el calendario de contenido: fecha, hora, red, formato, copy y guion. Use "Presentar" para mostrarlo a la facultad.', ctx,
-      `<button class="btn" id="plPresent">${ICONS.play}<span>Presentar</span></button><button class="btn primary" id="plNew">+ Nueva pieza</button>`)}
-      <div class="card cal-top pl-top"><div class="cal-row">
-        <div class="row cal-nav"><button class="btn ghost sm" id="plPrev" aria-label="Mes anterior">‹</button><b class="pl-month">${MONTHS[m - 1]} ${y}</b><button class="btn ghost sm" id="plNext" aria-label="Mes siguiente">›</button><button class="btn ghost sm" id="plToday">Hoy</button></div>
+    const ym = L.plMonth; const [y, m] = ym.split('-').map(Number);
+    const monthRows = all.filter((r) => r.planned_date.startsWith(ym));
+    const toSend = monthRows.filter((r) => ['idea', 'borrador', 'cambios'].includes(r.status));
+    const acts = L.plTab === 'cal' ? `<button class="btn" id="plPresent">${ICONS.play}<span>Presentar</span></button><button class="btn" id="plDoc">${ICONS.file}<span>Documento para aprobar</span></button>
+      ${!isStaff && toSend.length ? `<button class="btn primary" id="plSendAll">Enviar el mes a revisión (${toSend.length})</button>` : ''}<button class="btn ${!isStaff && toSend.length ? '' : 'primary'}" id="plNew">+ Nueva pieza</button>` : '';
+    const sub = isStaff ? 'Revise y apruebe lo que planifica cada creador, y vea si lo aprobado se publicó a tiempo.' : 'Arme su calendario, envíelo a revisión y corrija lo que le pidan. Lo aprobado se compara con lo que realmente publicó.';
+    const filters = `<div class="card cal-top pl-top"><div class="cal-row">
+        ${L.plTab !== 'rev' ? `<div class="row cal-nav"><button class="btn ghost sm" id="plPrev" aria-label="Mes anterior">‹</button><b class="pl-month">${MONTHS[m - 1]} ${y}</b><button class="btn ghost sm" id="plNext" aria-label="Mes siguiente">›</button><button class="btn ghost sm" id="plToday">Hoy</button></div>` : ''}
         <select class="input sm" id="plUnit" aria-label="Facultad"><option value="">${isStaff ? 'Todas las facultades' : 'Todas mis facultades'}</option>${unitsWith.map((u) => `<option value="${esc(u.id)}" ${L.plUnit === u.id ? 'selected' : ''}>${esc(unitName(s, u.id))}</option>`).join('')}</select>
-        <select class="input sm" id="plAcc" aria-label="Cuenta"><option value="">Todas las cuentas</option>${accs.filter((a) => !L.plUnit || a.unit_id === L.plUnit).map((a) => `<option value="${esc(a.id)}" ${L.plAcc === a.id ? 'selected' : ''}>${esc(accLabel(a))}</option>`).join('')}</select>
+        ${L.plTab === 'cal' ? `<select class="input sm" id="plAcc" aria-label="Cuenta"><option value="">Todas las cuentas</option>${accs.filter((a) => !L.plUnit || a.unit_id === L.plUnit).map((a) => `<option value="${esc(a.id)}" ${L.plAcc === a.id ? 'selected' : ''}>${esc(accLabel(a))}</option>`).join('')}</select>` : ''}
         ${isStaff && crs.length ? `<select class="input sm" id="plCr" aria-label="Creador"><option value="">Todos los creadores</option>${crs.map((c) => `<option value="${esc(c.id)}" ${L.plCr === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>` : ''}
-      </div>
-      <div class="cal-row pl-sum"><span><b>${rows.length}</b> piezas en el mes</span>${Object.entries(STATUS).map(([k, [l, c]]) => `<span><i class="dot" style="background:${c}"></i>${l} <b>${cnt(k)}</b></span>`).join('')}${sumByPlat.map(([p, n]) => `<span><i class="dot" style="background:${PLAT_COLOR[p]}"></i>${PLATFORMS[p]} <b>${n}</b></span>`).join('')}</div></div>
-      <div class="cal pl-cal">${WEEKDAYS.map((w) => `<div class="cal-h">${w}</div>`).join('')}${cells.join('')}</div>
-      <div class="card dcard" style="margin-top:14px"><h3>Horarios sugeridos por cuenta</h3>
-        ${sug.length ? `<div class="pl-sug">${sug.map(({ a, b }) => `<div><div><span class="dot" style="background:${PLAT_COLOR[a.platform]}"></span> <b>${esc(a.handle)}</b> <span class="small muted">${PLATFORMS[a.platform]}</span></div>
-          <div class="small">${b.hours.map((h) => `<span class="pill p-hi">${pad(h.h)}:00</span>`).join(' ')} ${b.days.length ? `<span class="muted">· mejores días: ${b.days.map((d) => d.w).join(', ')}</span>` : ''}</div></div>`).join('')}</div>
-          <p class="small muted">Horas en las que las publicaciones de cada cuenta rindieron más frente a su propio promedio (mínimo 3 publicaciones por hora). Es una guía, no una garantía: coincidir no prueba causa.</p>`
-        : '<p class="small muted">Todavía no hay historial suficiente (hora de publicación y alcance) para sugerir horarios en estas cuentas.</p>'}</div>`;
+      </div>${L.plTab === 'cal' ? `<div class="cal-row pl-sum"><span><b>${monthRows.length}</b> piezas en el mes</span>${Object.entries(STATUS).map(([k, [l, c]]) => `<span><i class="dot" style="background:${c}"></i>${l} <b>${monthRows.filter((r) => r.status === k).length}</b></span>`).join('')}</div>` : ''}</div>`;
+    const tabs = `<div class="seg pl-tabs" role="tablist">${TABS().map(([k, l]) => `<button class="${L.plTab === k ? 'on' : ''}" data-pltab="${k}" role="tab">${l}${k === 'rev' && badge.rev ? ` <b class="pl-badge">${badge.rev}</b>` : ''}</button>`).join('')}</div>`;
+    const body = L.plTab === 'rev' ? reviewTab(ctx, all) : L.plTab === 'cum' ? complianceTab(ctx, monthRows) : calendarTab(ctx, monthRows, accs);
+    return `${pageHead('Planificación', sub, ctx, acts)}${tabs}${!isStaff && badge.rev && L.plTab !== 'rev' ? `<div class="banner alertc pl-banner" data-pltab="rev" role="button" tabindex="0">Tiene <b>${badge.rev}</b> pieza${badge.rev > 1 ? 's' : ''} con cambios pedidos por marketing. <u>Ver y corregir</u></div>` : ''}${filters}${body}`;
   },
   after(el, ctx) {
-    const L = ctx.local;
+    const L = ctx.local; const s = ctx.state;
     const shift = (k) => { const [y, m] = L.plMonth.split('-').map(Number); const d = new Date(y, m - 1 + k, 1); L.plMonth = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; ctx.rerender(); };
     el.querySelector('#plPrev')?.addEventListener('click', () => shift(-1));
     el.querySelector('#plNext')?.addEventListener('click', () => shift(1));
@@ -105,28 +154,137 @@ export const planView = {
     el.querySelector('#plAcc')?.addEventListener('change', (e) => { L.plAcc = e.target.value || null; ctx.rerender(); });
     el.querySelector('#plCr')?.addEventListener('change', (e) => { L.plCr = e.target.value || null; ctx.rerender(); });
     el.querySelector('#plNew')?.addEventListener('click', () => openEditor(ctx, { planned_date: today() }));
+    const monthRows = () => planned(ctx).filter((r) => r.planned_date.startsWith(L.plMonth));
     el.querySelector('#plPresent')?.addEventListener('click', () => present(ctx));
-    el.addEventListener('click', (e) => {
-      const c = e.target.closest('[data-plan]'); if (c) { const r = (ctx.state.content_plan || []).find((x) => x.id === c.dataset.plan); if (r) openEditor(ctx, r); return; }
+    el.querySelector('#plDoc')?.addEventListener('click', () => approvalDoc(ctx, monthRows()));
+    el.querySelector('#plSendAll')?.addEventListener('click', async () => {
+      const xs = monthRows().filter((r) => ['idea', 'borrador', 'cambios'].includes(r.status));
+      const sinCopy = xs.filter((r) => !r.copy).length;
+      if (!(await confirmBox('Enviar a revisión', `Se enviarán <b>${xs.length}</b> piezas de ${MONTHS[+L.plMonth.slice(5) - 1]} al equipo de marketing para que las aprueben o pidan cambios.${sinCopy ? ` <br><br>Atención: ${sinCopy} todavía no tienen copy.` : ''}`, 'Enviar'))) return;
+      try { await store.reviewPlans(xs.map((r) => r.id), 'enviado'); toast(`${xs.length} piezas enviadas a revisión`); ctx.rerender(); } catch (err) { toast('No se pudo enviar: ' + err.message); }
+    });
+    el.addEventListener('click', async (e) => {
+      const tb = e.target.closest('[data-pltab]'); if (tb) { L.plTab = tb.dataset.pltab; ctx.rerender(); return; }
+      const c = e.target.closest('[data-plan]'); if (c) { const r = (s.content_plan || []).find((x) => x.id === c.dataset.plan); if (r) openEditor(ctx, r); return; }
+      const g = e.target.closest('[data-group]'); if (g) {
+        const ids = g.dataset.group.split(','); const rows = (s.content_plan || []).filter((r) => ids.includes(r.id));
+        if (g.dataset.act === 'review') reviewDeck(ctx, rows);
+        else if (g.dataset.act === 'doc') approvalDoc(ctx, rows);
+        else if (g.dataset.act === 'approve') {
+          if (!(await confirmBox('Aprobar todo', `Se aprobarán <b>${rows.length}</b> piezas tal como están. El creador verá que están aprobadas.`, 'Aprobar todo'))) return;
+          try { await store.reviewPlans(ids, 'aprobado'); toast(`${ids.length} piezas aprobadas`); ctx.rerender(); } catch (err) { toast('No se pudo aprobar: ' + err.message); }
+        }
+        return;
+      }
       const d = e.target.closest('[data-newday]'); if (d && (e.target.closest('.pl-add') || e.target === d)) openEditor(ctx, { planned_date: d.dataset.newday });
     });
   },
 };
 
-/** Formulario de una pieza. */
+function calendarTab(ctx, rows, accs) {
+  const s = ctx.state, L = ctx.local; const ym = L.plMonth; const [y, m] = ym.split('-').map(Number);
+  const last = new Date(y, m, 0).getDate(); const comp = compliance(s, rows);
+  const byDay = new Map(); for (const r of rows) { if (!byDay.has(r.planned_date)) byDay.set(r.planned_date, []); byDay.get(r.planned_date).push(r); }
+  const first = weekdayOf(`${ym}-01`); const cells = [];
+  for (let i = 0; i < first; i++) cells.push('<div class="cal-cell off"></div>');
+  for (let d = 1; d <= last; d++) {
+    const key = `${ym}-${pad(d)}`; const xs = byDay.get(key) || [];
+    cells.push(`<div class="cal-cell pl-cell ${key === today() ? 'ref' : ''} ${key < today() ? 'past' : ''}" data-newday="${key}"><div class="cal-d"><b>${d}</b><button class="pl-add" data-newday="${key}" title="Planificar en este día" aria-label="Planificar el ${d}">+</button></div>${xs.map((r) => card(r, s, comp)).join('')}</div>`);
+  }
+  const sugAccs = (L.plAcc ? accs.filter((a) => a.id === L.plAcc) : accs.filter((a) => !L.plUnit || a.unit_id === L.plUnit)).slice(0, 6);
+  const sug = sugAccs.map((a) => ({ a, b: bestHours(ctx, a.id) })).filter((x) => x.b.hours.length);
+  return `<div class="cal pl-cal">${WEEKDAYS.map((w) => `<div class="cal-h">${w}</div>`).join('')}${cells.join('')}</div>
+    <p class="small muted pl-legend">Marcas en piezas vencidas: ${['cumplido', 'atrasado', 'no_cumplido', 'sin_aprobar'].map((k) => `<span><i class="pl-c" style="--cc:${COMP[k][1]}">${COMP[k][2]}</i> ${COMP[k][0]}</span>`).join(' ')}</p>
+    <div class="card dcard" style="margin-top:14px"><h3>Horarios sugeridos por cuenta</h3>
+      ${sug.length ? `<div class="pl-sug">${sug.map(({ a, b }) => `<div><div><span class="dot" style="background:${PLAT_COLOR[a.platform]}"></span> <b>${esc(a.handle)}</b> <span class="small muted">${PLATFORMS[a.platform]}</span></div>
+        <div class="small">${b.hours.map((h) => `<span class="pill p-hi">${pad(h.h)}:00</span>`).join(' ')} ${b.days.length ? `<span class="muted">· mejores días: ${b.days.map((d) => d.w).join(', ')}</span>` : ''}</div></div>`).join('')}</div>
+        <p class="small muted">Horas en las que las publicaciones de cada cuenta rindieron más frente a su propio promedio (mínimo 3 publicaciones por hora). Es una guía, no una garantía: coincidir no prueba causa.</p>`
+      : '<p class="small muted">Todavía no hay historial suficiente (hora de publicación y alcance) para sugerir horarios en estas cuentas.</p>'}</div>`;
+}
+
+const crName = (s, id) => s.creators.find((c) => c.id === id)?.name || 'Sin creador asignado';
+const monthLabel = (ym) => `${MONTHS[+ym.slice(5, 7) - 1]} ${ym.slice(0, 4)}`;
+function groups(rows) {
+  const g = new Map();
+  for (const r of rows) { const k = `${r.creator_id || ''}|${r.planned_date.slice(0, 7)}`; if (!g.has(k)) g.set(k, []); g.get(k).push(r); }
+  return [...g.entries()].map(([k, xs]) => ({ cr: k.split('|')[0], ym: k.split('|')[1], xs, sent: xs.map((r) => r.submitted_at || r.updated_at || '').sort().at(-1) })).sort((a, b) => (a.sent < b.sent ? -1 : 1));
+}
+const pieceRow = (s, r, extra = '') => { const a = s.accounts.find((x) => x.id === r.account_id); return `<div class="pl-row" data-plan="${esc(r.id)}" role="button" tabindex="0"><span class="pl-rd">${dshort(r.planned_date)}${r.planned_time ? ` · ${esc(r.planned_time)}` : ''}</span><span><i class="dot" style="background:${PLAT_COLOR[r.platform]}"></i> ${esc(a?.handle || '')}</span><span class="pl-rf">${esc(FORMATS[r.format] || '')}</span><b class="pl-rt">${esc(r.title)}</b>${extra}</div>`; };
+
+function reviewTab(ctx, all) {
+  const s = ctx.state; const isStaff = isStaffUser();
+  const pend = all.filter((r) => r.status === 'en_revision'); const camb = all.filter((r) => r.status === 'cambios');
+  const okRecent = all.filter((r) => r.status === 'aprobado' && r.reviewed_at).sort((a, b) => (a.reviewed_at < b.reviewed_at ? 1 : -1)).slice(0, 10);
+  if (isStaff) {
+    const gs = groups(pend);
+    return `<div class="card dcard"><h3>Esperando su aprobación <span class="muted">(${pend.length})</span></h3>
+      ${gs.length ? gs.map((g) => { const ids = g.xs.map((r) => r.id).join(','); const units = [...new Set(g.xs.map((r) => unitName(s, r.unit_id || s.accounts.find((a) => a.id === r.account_id)?.unit_id)).filter(Boolean))];
+        return `<div class="pl-group"><div class="pl-gh"><div><b>${esc(crName(s, g.cr))}</b> · ${monthLabel(g.ym)} <span class="muted small">· ${esc(units.join(', '))} · ${g.xs.length} pieza${g.xs.length > 1 ? 's' : ''} · enviado ${when(g.sent)}</span></div>
+          <div class="row" style="gap:6px"><button class="btn sm" data-group="${ids}" data-act="doc">Documento</button><button class="btn sm" data-group="${ids}" data-act="approve">Aprobar todo</button><button class="btn primary sm" data-group="${ids}" data-act="review">Revisar una por una</button></div></div>
+          ${g.xs.map((r) => pieceRow(s, r, r.review_note ? '<span class="pill p-lo">reenviada</span>' : '')).join('')}</div>`; }).join('')
+      : '<p class="muted">No hay piezas esperando su aprobación. Cuando un creador envíe su plan aparecerá aquí, agrupado por creador y mes.</p>'}</div>
+      <div class="pl-grid2" style="margin-top:14px"><div class="card dcard"><h3>Devueltas con cambios <span class="muted">(${camb.length})</span></h3><p class="small muted">Esperan corrección del creador.</p>${camb.map((r) => pieceRow(s, r, `<span class="small muted">${esc(crName(s, r.creator_id))}</span>`)).join('') || '<p class="muted small">Ninguna.</p>'}</div>
+      <div class="card dcard"><h3>Aprobadas recientemente</h3>${okRecent.map((r) => pieceRow(s, r, `<span class="small muted">${esc(r.reviewed_by_name || '')} · ${when(r.reviewed_at)}</span>`)).join('') || '<p class="muted small">Ninguna todavía.</p>'}</div></div>`;
+  }
+  const next = all.filter((r) => r.status === 'aprobado' && r.planned_date >= today());
+  return `<div class="card dcard"><h3>Para corregir <span class="muted">(${camb.length})</span></h3>
+      ${camb.length ? camb.map((r) => `<div class="pl-fix">${pieceRow(s, r)}${reviewBox(r)}</div>`).join('') + '<p class="small muted">Abra cada pieza, corrija y use "Guardar y reenviar a revisión".</p>' : '<p class="muted">No tiene piezas con cambios pedidos.</p>'}</div>
+    <div class="pl-grid2" style="margin-top:14px"><div class="card dcard"><h3>En revisión <span class="muted">(${pend.length})</span></h3><p class="small muted">Enviadas; esperan respuesta de marketing.</p>${pend.map((r) => pieceRow(s, r, `<span class="small muted">enviada ${when(r.submitted_at)}</span>`)).join('') || '<p class="muted small">Ninguna.</p>'}</div>
+    <div class="card dcard"><h3>Aprobadas por publicar <span class="muted">(${next.length})</span></h3>${next.map((r) => pieceRow(s, r)).join('') || '<p class="muted small">Ninguna.</p>'}</div></div>`;
+}
+
+function complianceTab(ctx, rows) {
+  const s = ctx.state, L = ctx.local; const isStaff = isStaffUser();
+  const comp = compliance(s, rows);
+  const due = rows.filter((r) => { const k = comp.get(r.id)?.k; return k && !['programado', 'sin_datos'].includes(k); });
+  const cnt = (xs, k) => xs.filter((r) => comp.get(r.id)?.k === k).length;
+  const stat = (xs) => { const n = xs.length; const ok = cnt(xs, 'cumplido'), late = cnt(xs, 'atrasado'), no = cnt(xs, 'no_cumplido'), sa = cnt(xs, 'sin_aprobar');
+    const pct = n ? (ok + late) / n : null; const punt = n ? ok / n : null;
+    const light = n < 3 ? ['Pocas piezas', '#9A948A'] : pct >= 0.85 ? ['Bien', '#2F7D5B'] : pct >= 0.6 ? ['Atención', '#D9A21B'] : ['Crítico', '#C2412D'];
+    return { n, ok, late, no, sa, pct, punt, light }; };
+  const T = stat(due);
+  const pctTxt = (v) => (v === null ? '<span class="na">No disponible</span>' : `${Math.round(v * 100)}%`);
+  const table = (title, keyOf, nameOf) => { const g = new Map(); for (const r of due) { const k = keyOf(r) || ''; if (!g.has(k)) g.set(k, []); g.get(k).push(r); }
+    const lines = [...g.entries()].map(([k, xs]) => ({ k, st: stat(xs) })).sort((a, b) => (a.st.pct ?? 2) - (b.st.pct ?? 2));
+    return `<div class="card dcard"><h3>${title}</h3>${lines.length ? `<div class="pl-ctbl-wrap"><table class="tbl pl-ctbl"><thead><tr><th></th><th>Vencidas</th><th>A tiempo</th><th>Atrasadas</th><th>No publicadas</th><th>Sin aprobar</th><th>Cumplimiento</th></tr></thead><tbody>
+      ${lines.map(({ k, st }) => `<tr><td><i class="dot" style="background:${st.light[1]}" title="${st.light[0]}"></i> ${esc(nameOf(k))}</td><td>${st.n}</td><td>${st.ok}</td><td>${st.late}</td><td><b>${st.no}</b></td><td>${st.sa}</td><td><b style="color:${st.light[1]}">${pctTxt(st.pct)}</b> <span class="small muted">${st.light[0]}</span></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted small">Sin piezas vencidas en este mes.</p>'}</div>`; };
+  const fails = due.filter((r) => ['no_cumplido', 'atrasado', 'sin_aprobar'].includes(comp.get(r.id).k)).sort((a, b) => a.planned_date.localeCompare(b.planned_date));
+  const pend = rows.filter((r) => comp.get(r.id)?.k === 'sin_datos').length;
+  const ym = L.plMonth;
+  return `<div class="kpis pl-kpis">${[['Piezas vencidas', T.n, ''], ['Publicadas a tiempo', T.ok, COMP.cumplido[1]], ['Atrasadas', T.late, COMP.atrasado[1]], ['No publicadas', T.no, COMP.no_cumplido[1]], ['Sin aprobar a tiempo', T.sa, COMP.sin_aprobar[1]]].map(([l, v, c]) => `<div class="card kpi"><div class="kpi-l">${l}</div><div class="kpi-v" style="${c ? `color:${c}` : ''}">${v}</div></div>`).join('')}
+    <div class="card kpi"><div class="kpi-l">Cumplimiento</div><div class="kpi-v" style="color:${T.light[1]}">${pctTxt(T.pct)}</div><div class="small muted">Puntualidad ${pctTxt(T.punt)}</div></div></div>
+    ${T.n === 0 ? `<div class="card dcard"><p class="muted">En ${monthLabel(ym)} no hay piezas con fecha vencida que estuvieran planificadas (las ideas no cuentan como compromiso).</p></div>` : ''}
+    ${isStaff ? `<div class="pl-stack">${table('Por creador', (r) => r.creator_id, (k) => crName(s, k))}${table('Por facultad', (r) => r.unit_id || s.accounts.find((a) => a.id === r.account_id)?.unit_id, (k) => unitName(s, k) || 'Sin facultad')}</div>` : ''}
+    <div class="card dcard" style="margin-top:14px"><h3>Lo que no se cumplió <span class="muted">(${fails.length})</span></h3>
+      ${fails.map((r) => { const c = comp.get(r.id); const cc = COMP[c.k];
+        return pieceRow(s, r, `<span class="pl-cs" style="--cc:${cc[1]}">${cc[0]}${c.k === 'atrasado' ? ` · ${c.late} día${c.late > 1 ? 's' : ''} tarde` : ''}</span>${isStaff ? `<span class="small muted">${esc(crName(s, r.creator_id))}</span>` : ''}${c.post?.url && /^https?:\/\//.test(c.post.url) ? `<a href="${esc(c.post.url)}" target="_blank" rel="noopener" class="small">ver post ↗</a>` : ''}`); }).join('') || '<p class="muted small">Todo lo vencido se publicó a tiempo.</p>'}</div>
+    <p class="small muted">Cómo se calcula: cada pieza <b>aprobada</b> con fecha pasada se busca entre las publicaciones sincronizadas de la misma cuenta. A tiempo = publicada el día planeado o un día antes; atrasada = de 1 a 7 días después; no publicada = nada en esa ventana. "Sin aprobar a tiempo" = la fecha pasó y la pieza seguía en producción o en revisión. Si se publicó en otra cuenta o fuera de la ventana, no se detecta.${pend ? ` ${pend} pieza${pend > 1 ? 's' : ''} de ayer u hoy esperan la próxima sincronización.` : ''}</p>`;
+}
+
+/** Formulario de una pieza, con el flujo de revisión según el rol. */
 function openEditor(ctx, r0) {
   const s = ctx.state, L = ctx.local;
   const accs = myAccounts(ctx);
   const isNew = !r0.id;
   const r = { status: 'idea', platform: '', format: 'reel', planned_time: '', title: '', copy: '', script: '', funnel_stage: '', account_id: L.plAcc || (accs.length === 1 ? accs[0].id : ''), creator_id: store.user.creator_id || '', ...r0 };
+  const orig = { ...r };
   if (!r.platform && r.account_id) r.platform = s.accounts.find((a) => a.id === r.account_id)?.platform || '';
-  const isStaff = store.user.role !== 'creador';
+  const isStaff = isStaffUser();
+  const locked = !isStaff && ['aprobado', 'publicado'].includes(orig.status);
+  const stOpts = isStaff ? Object.keys(STATUS) : [...new Set(['idea', 'borrador', orig.status])];
   const m = modal('', { wide: true });
+  const comp = !isNew ? compliance(s, [orig]).get(orig.id) : null;
   const draw = () => {
     const a = s.accounts.find((x) => x.id === r.account_id);
     const b = a ? bestHours(ctx, a.id, r.format) : null;
     const max = COPY_MAX[r.platform] || 2200;
-    m.el.innerHTML = `<div class="modal-head"><h2>${isNew ? 'Nueva pieza' : 'Editar pieza'}</h2><button class="btn ghost" data-close aria-label="Cerrar">${ICONS.x}</button></div>
+    const st = STATUS[orig.status] || STATUS.idea;
+    const send = !isStaff && ['idea', 'borrador', 'cambios'].includes(orig.status);
+    const cc = comp && COMP[comp.k];
+    m.el.innerHTML = `<div class="modal-head"><h2>${isNew ? 'Nueva pieza' : 'Editar pieza'} ${!isNew ? `<span class="pl-st" style="--sc:${st[1]}">${st[0]}</span>` : ''}</h2><button class="btn ghost" data-close aria-label="Cerrar">${ICONS.x}</button></div>
+    ${reviewBox(orig)}
+    ${locked ? '<div class="pl-note"><b>Esta pieza ya está aprobada.</b><p>Puede ajustarla, pero si cambia el contenido vuelve a revisión de marketing.</p></div>' : ''}
+    ${cc && comp.k !== 'programado' ? `<div class="pl-note" style="border-color:${cc[1]}"><b style="color:${cc[1]}">${cc[0]}${comp.k === 'atrasado' ? ` · ${comp.late} día${comp.late > 1 ? 's' : ''} tarde` : ''}</b>${comp.post ? `<p>Publicación encontrada: ${dshort(comp.post.published_at)} ${esc(comp.post.published_time || '')}${comp.hourDiff ? ` (${comp.hourDiff > 0 ? '+' : ''}${comp.hourDiff} h frente a lo planeado)` : ''} · ${esc((comp.post.title || '').slice(0, 80))} ${comp.post.url && /^https?:\/\//.test(comp.post.url) ? `<a href="${esc(comp.post.url)}" target="_blank" rel="noopener">ver ↗</a>` : ''}</p>` : ''}</div>` : ''}
     <form class="pl-form" id="plForm">
       <label class="pl-wide">Idea o título <input class="input" name="title" required maxlength="140" value="${esc(r.title)}" placeholder="Ej.: Un día en el laboratorio de Gastronomía"></label>
       <label>Cuenta <select class="input" name="account_id" required><option value="">Elegir…</option>${s.units.filter((u) => accs.some((x) => x.unit_id === u.id)).map((u) => `<optgroup label="${esc(unitName(s, u.id))}">${accs.filter((x) => x.unit_id === u.id).map((x) => `<option value="${esc(x.id)}" ${r.account_id === x.id ? 'selected' : ''}>${esc(accLabel(x))}</option>`).join('')}</optgroup>`).join('')}${accs.filter((x) => !x.unit_id).map((x) => `<option value="${esc(x.id)}" ${r.account_id === x.id ? 'selected' : ''}>${esc(accLabel(x))}</option>`).join('')}</select></label>
@@ -135,12 +293,16 @@ function openEditor(ctx, r0) {
       <label>Hora <input class="input" type="time" name="planned_time" value="${esc(r.planned_time || '')}">
         ${b && b.hours.length ? `<span class="pl-hint">Sugeridas${b.byFormat ? ` para ${esc((FORMATS[r.format] || '').toLowerCase())}` : ''}: ${b.hours.map((h) => `<button type="button" class="pill p-hi" data-hour="${pad(h.h)}:00">${pad(h.h)}:00</button>`).join(' ')}</span>` : a ? '<span class="pl-hint">Sin historial suficiente para sugerir hora.</span>' : ''}</label>
       <label>Etapa del embudo <select class="input" name="funnel_stage"><option value="">Sin definir</option>${Object.entries(FUNNEL).map(([k, l]) => `<option value="${k}" ${r.funnel_stage === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <label>Estado <select class="input" name="status">${Object.entries(STATUS).map(([k, [l]]) => `<option value="${k}" ${r.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Estado <select class="input" name="status" ${!isStaff && !['idea', 'borrador'].includes(orig.status) ? 'disabled' : ''}>${stOpts.map((k) => `<option value="${k}" ${r.status === k ? 'selected' : ''}>${STATUS[k][0]}</option>`).join('')}</select>${!isStaff ? '<span class="pl-hint">La aprobación la da marketing.</span>' : ''}</label>
       ${isStaff ? `<label>Creador <select class="input" name="creator_id"><option value="">Sin asignar</option>${s.creators.map((c) => `<option value="${esc(c.id)}" ${r.creator_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}
       <label class="pl-wide">Copy (texto de la publicación) <textarea class="input" name="copy" rows="5" maxlength="${max}" placeholder="Texto que acompaña la publicación, hashtags y menciones.">${esc(r.copy || '')}</textarea><span class="pl-hint"><span id="plCount">${(r.copy || '').length}</span> / ${max} caracteres</span></label>
       <label class="pl-wide">Guion <textarea class="input" name="script" rows="8" placeholder="Escenas, texto en pantalla, audio…">${esc(r.script || '')}</textarea>
         <span class="pl-hint"><button type="button" class="btn ghost sm" id="plTpl">Insertar plantilla de guion</button></span></label>
-      <div class="pl-wide row pl-actions">${!isNew ? '<button type="button" class="btn ghost danger" id="plDel">Eliminar</button>' : ''}<span style="flex:1"></span><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary" type="submit">Guardar</button></div>
+      ${!isNew && history(s, orig.id).length ? `<div class="pl-wide"><div class="small muted" style="font-weight:600">Historial</div>${histHtml(s, orig.id)}</div>` : ''}
+      <div class="pl-wide row pl-actions">${!isNew ? '<button type="button" class="btn ghost danger" id="plDel">Eliminar</button>' : ''}<span style="flex:1"></span><button type="button" class="btn" data-close>Cancelar</button>
+        ${isStaff && orig.status === 'en_revision' ? '<button type="button" class="btn" id="plAskChg">Pedir cambios</button><button type="button" class="btn primary" id="plApprove">Aprobar</button>' : ''}
+        <button class="btn ${send || (isStaff && orig.status === 'en_revision') ? '' : 'primary'}" type="submit">Guardar</button>
+        ${send ? `<button type="button" class="btn primary" id="plSend">${orig.status === 'cambios' ? 'Guardar y reenviar a revisión' : 'Guardar y enviar a revisión'}</button>` : ''}</div>
     </form>`;
     const f = m.el.querySelector('#plForm');
     const sync = () => { const fd = new FormData(f); for (const [k, v] of fd.entries()) r[k] = v; r.platform = s.accounts.find((x) => x.id === r.account_id)?.platform || r.platform; };
@@ -150,20 +312,117 @@ function openEditor(ctx, r0) {
     m.el.querySelectorAll('[data-hour]').forEach((bt) => bt.addEventListener('click', () => { f.planned_time.value = bt.dataset.hour; }));
     m.el.querySelector('#plTpl')?.addEventListener('click', () => { f.script.value = (f.script.value ? f.script.value + '\n\n' : '') + GUION.replace(/\n\n/g, '\n'); f.script.focus(); });
     m.el.querySelector('#plDel')?.addEventListener('click', async () => {
-      if (!(await confirmBox('Eliminar pieza', `Se eliminará "${r.title}" de la planificación. No afecta publicaciones ni métricas.`, 'Eliminar', true))) return;
+      if (!(await confirmBox('Eliminar pieza', `Se eliminará "${esc(r.title)}" de la planificación. No afecta publicaciones ni métricas.`, 'Eliminar', true))) return;
       try { await store.deletePlan(r.id); toast('Pieza eliminada'); m.close(); ctx.rerender(); } catch (err) { toast('No se pudo eliminar: ' + err.message); }
     });
-    f.addEventListener('submit', async (e) => {
-      e.preventDefault(); sync();
+    const save = async () => {
+      sync();
+      if (!f.reportValidity()) return null;
       const acc = s.accounts.find((x) => x.id === r.account_id);
-      if (!acc) { toast('Elija una cuenta'); return; }
+      if (!acc) { toast('Elija una cuenta'); return null; }
       const row = { id: r.id, title: r.title.trim(), account_id: acc.id, platform: acc.platform, unit_id: acc.unit_id || null, format: r.format || null, planned_date: r.planned_date, planned_time: r.planned_time || null,
-        funnel_stage: r.funnel_stage || null, status: r.status || 'idea', copy: r.copy || null, script: r.script || null, creator_id: (isStaff ? r.creator_id : store.user.creator_id) || null };
+        funnel_stage: r.funnel_stage || null, status: (f.status.disabled ? orig.status : r.status) || 'idea', copy: r.copy || null, script: r.script || null, creator_id: (isStaff ? r.creator_id : (orig.creator_id || store.user.creator_id)) || null };
+      const changed = !isNew && CONTENT.filter((k) => String(row[k] ?? '') !== String(orig[k] ?? ''));
+      if (locked && changed.length) { row.status = 'en_revision'; row.submitted_at = new Date().toISOString(); }
       if (!row.id) delete row.id;
-      try { await store.savePlan(row); toast('Guardado'); m.close(); ctx.local.plMonth = row.planned_date.slice(0, 7); ctx.rerender(); } catch (err) { toast('No se pudo guardar: ' + err.message); }
-    });
+      try {
+        const id = await store.savePlan(row);
+        if (!isNew) {
+          if (locked && changed.length) await store.planEvent(id, 'enviado', 'Modificó una pieza aprobada').catch(() => {});
+          else if (isStaff && row.status !== orig.status && ['aprobado', 'cambios', 'en_revision'].includes(row.status)) await store.planEvent(id, { aprobado: 'aprobado', cambios: 'cambios', en_revision: 'enviado' }[row.status]).catch(() => {});
+          else if (changed.length) await store.planEvent(id, 'editado', changed.map((k) => ({ title: 'título', account_id: 'cuenta', format: 'formato', planned_date: 'fecha', planned_time: 'hora', copy: 'copy', script: 'guion', funnel_stage: 'embudo' }[k])).join(', ')).catch(() => {});
+        }
+        ctx.local.plMonth = row.planned_date.slice(0, 7);
+        if (locked && changed.length) toast('Guardado. Volvió a revisión de marketing.');
+        return id;
+      } catch (err) { toast('No se pudo guardar: ' + err.message); return null; }
+    };
+    f.addEventListener('submit', async (e) => { e.preventDefault(); const id = await save(); if (id) { toast('Guardado'); m.close(); ctx.rerender(); } });
+    m.el.querySelector('#plSend')?.addEventListener('click', async () => { const id = await save(); if (!id) return; try { await store.reviewPlans([id], 'enviado'); toast('Enviada a revisión'); } catch (err) { toast('No se pudo enviar: ' + err.message); } m.close(); ctx.rerender(); });
+    m.el.querySelector('#plApprove')?.addEventListener('click', async () => { const id = await save(); if (!id) return; try { await store.reviewPlans([id], 'aprobado'); toast('Pieza aprobada'); } catch (err) { toast('No se pudo aprobar: ' + err.message); } m.close(); ctx.rerender(); });
+    m.el.querySelector('#plAskChg')?.addEventListener('click', async () => {
+      const note = await noteBox('Pedir cambios', 'Explique al creador qué debe corregir. Lo verá en la pieza y en "Mis envíos".', 'Devolver con cambios', true); if (note === null) return;
+      const id = await save(); if (!id) return; try { await store.reviewPlans([id], 'cambios', note); toast('Devuelta con cambios'); } catch (err) { toast('No se pudo: ' + err.message); } m.close(); ctx.rerender(); });
   };
   draw();
+}
+
+/** Revisión del equipo: una diapositiva editable por pieza, con Aprobar / Pedir cambios. */
+function reviewDeck(ctx, rows0) {
+  const s = ctx.state;
+  const rows = [...rows0].sort((a, b) => (a.planned_date + (a.planned_time || '')).localeCompare(b.planned_date + (b.planned_time || '')));
+  const done = new Map();
+  const cr = crName(s, rows[0]?.creator_id);
+  const ov = document.createElement('div'); ov.className = 'pr-overlay rv-overlay';
+  const slide = (r, i) => { const a = s.accounts.find((x) => x.id === r.account_id);
+    return `<section class="pr-slide rv-slide" data-id="${esc(r.id)}"><div class="pr-piece">
+      <div class="pr-meta"><span class="pr-n">${i + 1}/${rows.length}</span><span><i class="dot" style="background:${PLAT_COLOR[r.platform]}"></i> ${esc(PLATFORMS[r.platform] || '')} · ${esc(a?.handle || '')}</span><span class="pr-fmt" style="--fc:${FORMAT_COLOR[r.format] || '#999'}">${esc(FORMATS[r.format] || '')}</span>${r.funnel_stage ? `<span>${esc(FUNNEL[r.funnel_stage])}</span>` : ''}<span>${esc(crName(s, r.creator_id))}</span><span class="rv-state"></span></div>
+      <input class="rv-title" name="title" value="${esc(r.title)}" aria-label="Título">
+      <div class="rv-when"><label>Fecha <input type="date" name="planned_date" value="${esc(r.planned_date)}"></label><label>Hora <input type="time" name="planned_time" value="${esc(r.planned_time || '')}"></label>${(() => { const b = a ? bestHours(ctx, a.id, r.format) : null; return b && b.hours.length ? `<span class="small">Sugeridas: ${b.hours.map((h) => `${pad(h.h)}:00`).join(', ')}</span>` : ''; })()}</div>
+      <div class="pr-cols"><div><h3>Copy</h3><textarea name="copy" rows="9">${esc(r.copy || '')}</textarea></div><div><h3>Guion</h3><textarea name="script" rows="9">${esc(r.script || '')}</textarea></div></div>
+      ${histHtml(s, r.id, 3)}
+      <div class="rv-acts"><input class="rv-note" name="note" placeholder="Observación para el creador (obligatoria si pide cambios)" value=""><button class="btn" data-rv="cambios">Pedir cambios</button><button class="btn primary" data-rv="aprobado">Aprobar ✓</button></div>
+    </div></section>`; };
+  ov.innerHTML = `<div class="pr-bar"><b>Revisión · ${esc(cr)}</b><span class="rv-prog small"></span><span style="flex:1"></span><button class="btn sm" data-prp>‹</button><span class="pr-pos"></span><button class="btn sm" data-prn>›</button><button class="btn sm" data-rvall>Aprobar las restantes</button><button class="btn sm" data-doc>Documento</button><button class="btn sm" data-prx>Cerrar</button></div><div class="pr-deck rv-deck">${rows.map(slide).join('')}</div>`;
+  document.body.appendChild(ov); document.body.classList.add('presenting');
+  const all = [...ov.querySelectorAll('.pr-slide')]; let i = 0;
+  const show = () => { all.forEach((sl, k) => sl.classList.toggle('on', k === i)); ov.querySelector('.pr-pos').textContent = `${i + 1} / ${all.length}`;
+    ov.querySelector('.rv-prog').textContent = `· ${done.size} de ${rows.length} decididas`;
+    all.forEach((sl) => { const d = done.get(sl.dataset.id); sl.querySelector('.rv-state').innerHTML = d ? `<b class="pl-st" style="--sc:${STATUS[d][1]}">${STATUS[d][0]}</b>` : ''; }); };
+  const close = () => { ov.remove(); document.body.classList.remove('presenting'); document.removeEventListener('keydown', key); ctx.rerender(); };
+  const key = (e) => { if (e.target.closest('input,textarea')) return; if (e.key === 'ArrowRight') { i = Math.min(all.length - 1, i + 1); show(); } else if (e.key === 'ArrowLeft') { i = Math.max(0, i - 1); show(); } else if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', key);
+  const decide = async (sl, action) => {
+    const id = sl.dataset.id; const r = rows.find((x) => x.id === id);
+    const v = (n) => sl.querySelector(`[name=${n}]`).value; const note = v('note').trim();
+    if (action === 'cambios' && !note) { const n = sl.querySelector('.rv-note'); n.classList.add('err'); n.focus(); toast('Escriba qué debe cambiar el creador'); return false; }
+    const patch = { title: v('title').trim() || r.title, planned_date: v('planned_date') || r.planned_date, planned_time: v('planned_time') || null, copy: v('copy') || null, script: v('script') || null };
+    const changed = Object.keys(patch).filter((k) => String(patch[k] ?? '') !== String(r[k] ?? ''));
+    try {
+      if (changed.length) { await store.savePlan({ id, ...patch }); await store.planEvent(id, 'editado', changed.map((k) => ({ title: 'título', planned_date: 'fecha', planned_time: 'hora', copy: 'copy', script: 'guion' }[k])).join(', ')).catch(() => {}); Object.assign(r, patch); }
+      await store.reviewPlans([id], action, note || null); done.set(id, action); return true;
+    } catch (err) { toast('No se pudo guardar: ' + err.message); return false; }
+  };
+  ov.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-rv]'); if (b) { b.disabled = true; const ok = await decide(b.closest('.rv-slide'), b.dataset.rv); b.disabled = false; if (ok) { toast(b.dataset.rv === 'aprobado' ? 'Aprobada' : 'Devuelta con cambios'); const nx = all.findIndex((sl, k) => k > i && !done.has(sl.dataset.id)); if (nx >= 0) i = nx; show(); if (done.size === rows.length) toast('Revisión completa'); } return; }
+    if (e.target.closest('[data-prp]')) { i = Math.max(0, i - 1); show(); }
+    else if (e.target.closest('[data-prn]')) { i = Math.min(all.length - 1, i + 1); show(); }
+    else if (e.target.closest('[data-prx]')) close();
+    else if (e.target.closest('[data-doc]')) approvalDoc(ctx, rows);
+    else if (e.target.closest('[data-rvall]')) {
+      const rest = all.filter((sl) => !done.has(sl.dataset.id)); if (!rest.length) { toast('No quedan piezas por decidir'); return; }
+      if (!(await confirmBox('Aprobar las restantes', `Se aprobarán ${rest.length} piezas con las ediciones que haya hecho en pantalla.`, 'Aprobar'))) return;
+      for (const sl of rest) await decide(sl, 'aprobado');
+      toast('Revisión completa'); show();
+    }
+  });
+  show();
+}
+
+/** Documento para aprobar (imprimible / PDF): calendario, copys, guiones y firmas. */
+function approvalDoc(ctx, rows0) {
+  const s = ctx.state;
+  const rows = [...rows0].sort((a, b) => (a.planned_date + (a.planned_time || '')).localeCompare(b.planned_date + (b.planned_time || '')));
+  if (!rows.length) { toast('No hay piezas para el documento'); return; }
+  const crs = [...new Set(rows.map((r) => crName(s, r.creator_id)))];
+  const units = [...new Set(rows.map((r) => unitName(s, r.unit_id || s.accounts.find((a) => a.id === r.account_id)?.unit_id)).filter(Boolean))];
+  const months = [...new Set(rows.map((r) => monthLabel(r.planned_date.slice(0, 7))))];
+  const dfmt = (d) => `${WEEKDAYS[weekdayOf(d)]} ${Number(d.slice(8, 10))}/${d.slice(5, 7)}`;
+  const ov = document.createElement('div'); ov.className = 'pd-overlay';
+  ov.innerHTML = `<div class="pd-bar"><b>Documento para aprobar</b><span style="flex:1"></span><span class="small">Use "Guardar como PDF" en el diálogo de impresión.</span><button class="btn primary sm" data-print>Imprimir / PDF</button><button class="btn sm" data-x>Cerrar</button></div>
+  <div class="pd-doc">
+    <header class="pd-head"><div><p class="pd-k">Universidad UTE · Plan de contenido</p><h1>${esc(units.join(', ') || 'Plan de contenido')}</h1><p>${esc(months.join(', '))} · Creador${crs.length > 1 ? 'es' : ''}: ${esc(crs.join(', '))}</p></div>
+      <div class="pd-meta">Generado ${when(new Date().toISOString())}<br>por ${esc(store.user.name || '')}<br>${rows.length} piezas</div></header>
+    <table class="pd-tbl"><thead><tr><th>#</th><th>Fecha</th><th>Hora</th><th>Red · cuenta</th><th>Formato</th><th>Pieza</th><th>Estado</th><th>OK</th></tr></thead><tbody>
+      ${rows.map((r, i) => { const a = s.accounts.find((x) => x.id === r.account_id); return `<tr><td>${i + 1}</td><td>${dfmt(r.planned_date)}</td><td>${esc(r.planned_time || '—')}</td><td>${esc(PLATFORMS[r.platform] || '')} · ${esc(a?.handle || '')}</td><td>${esc(FORMATS[r.format] || '')}</td><td><b>${esc(r.title)}</b></td><td>${esc((STATUS[r.status] || STATUS.idea)[0])}</td><td class="pd-box">☐</td></tr>`; }).join('')}</tbody></table>
+    ${rows.map((r, i) => { const a = s.accounts.find((x) => x.id === r.account_id); return `<section class="pd-piece"><h2>${i + 1}. ${esc(r.title)}</h2><p class="pd-sub">${dfmt(r.planned_date)}${r.planned_time ? ` · ${esc(r.planned_time)}` : ''} · ${esc(PLATFORMS[r.platform] || '')} · ${esc(a?.handle || '')} · ${esc(FORMATS[r.format] || '')}${r.funnel_stage ? ` · ${esc(FUNNEL[r.funnel_stage])}` : ''}</p>
+      <div class="pd-cols"><div><h3>Copy</h3><p class="pd-text">${esc(r.copy || 'Sin copy todavía.')}</p></div><div><h3>Guion</h3><p class="pd-text">${esc(r.script || 'Sin guion todavía.')}</p></div></div>
+      ${r.review_note ? `<p class="pd-obs"><b>Observación de marketing:</b> ${esc(r.review_note)}</p>` : ''}<p class="pd-line">Observaciones: ______________________________________________ &nbsp; ☐ Aprobada &nbsp; ☐ Cambios</p></section>`; }).join('')}
+    <footer class="pd-sign"><div><span></span>Elaborado por (creador)<br>Fecha:</div><div><span></span>Aprobado por (marketing)<br>Fecha:</div></footer>
+  </div>`;
+  document.body.appendChild(ov); document.body.classList.add('presenting', 'pd-on');
+  const close = () => { ov.remove(); document.body.classList.remove('pd-on'); if (!document.querySelector('.pr-overlay')) document.body.classList.remove('presenting'); };
+  ov.querySelector('[data-x]').onclick = close; ov.querySelector('[data-print]').onclick = () => window.print();
 }
 
 /** Modo presentación: una diapositiva por pieza, con portada y resumen. Se navega con flechas; "Imprimir / PDF" usa el navegador. */

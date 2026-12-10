@@ -10,6 +10,7 @@ import { ICONS, esc, $, $$, initTooltips, modal, toast, animateCounts } from './
 import { destroyCharts, mountSparks } from './ui/charts.js';
 import { VIEWS, NAV, navFor, CREATOR_VIEWS } from './views/index.js';
 import { alertBell, alertBanner, openAlerts } from './views/alerts.js';
+import { planBadge } from './views/plan.js';
 
 const app = { filters: { preset: 'mes_actual', platform: 'all', unit: 'all', creator: 'all', format: 'all', funnel: 'all', custom: null }, enrichedCache: null, view: 'inicio', local: {}, filtersOpen: false };
 globalThis.__app = app; // para depuración y pruebas
@@ -131,6 +132,8 @@ function render() {
   if ($('#navMore') && $('#navMore a.active')) $('#navMore').open = true;
   const ctx = buildCtx();
   $('#alerts').innerHTML = alertBell(ctx);
+  const plA = document.querySelector('#nav [data-view=planificacion]');
+  if (plA) { plA.querySelector('.nav-badge')?.remove(); const n = planBadge(); if (n) plA.insertAdjacentHTML('beforeend', `<span class="nav-badge" title="${store.user.role === 'creador' ? 'Piezas con cambios pedidos' : 'Piezas esperando aprobación'}">${n}</span>`); }
   // Contenedor nuevo en cada render: evita que los listeners de vistas anteriores se acumulen.
   const prevEl = $('#view'); const el = prevEl.cloneNode(false); if (!prevEl.isConnected) return; try { prevEl.replaceWith(el); } catch { return; } // un blur puede disparar otro render a mitad de camino
   const demoBanner = store.hasDemo() ? `<div class="banner demo slim">${ICONS.alert}<div><b>Datos DEMO ficticios</b> · no son resultados de UTE · <a href="#configuracion">eliminar</a></div></div>` : '';

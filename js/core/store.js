@@ -7,7 +7,7 @@
 import { CONFIG } from '../config.js';
 
 export const COLLECTIONS = ['units', 'creators', 'creator_assignments', 'accounts', 'posts', 'post_metrics',
-  'account_snapshots', 'audiences', 'campaigns', 'imports', 'sync_runs', 'post_comment_stats', 'comment_handling', 'content_plan', 'creator_accounts'];
+  'account_snapshots', 'audiences', 'campaigns', 'imports', 'sync_runs', 'post_comment_stats', 'comment_handling', 'content_plan', 'creator_accounts', 'plan_events'];
 const TABLE = { accounts: 'social_accounts' }; // nombre de tabla en Supabase
 const tableOf = (c) => TABLE[c] || c;
 
@@ -53,7 +53,7 @@ class SupabaseAdapter {
       // paginación explícita: Supabase limita a 1000 filas por consulta
       for (;;) {
         const { data, error } = await this.sb.from(tableOf(c)).select('*').range(from, from + size - 1);
-        if (error) { if (['sync_runs', 'post_comment_stats', 'comment_handling', 'content_plan', 'creator_accounts'].includes(c)) break; throw new Error(`${c}: ${error.message}`); }
+        if (error) { if (['sync_runs', 'post_comment_stats', 'comment_handling', 'content_plan', 'creator_accounts', 'plan_events'].includes(c)) break; throw new Error(`${c}: ${error.message}`); }
         rows.push(...data); if (data.length < size) break; from += size;
       }
       out[c] = rows;
@@ -114,6 +114,34 @@ export const store = {
     this.state.content_plan = (this.state.content_plan || []).concat(full);
     if (this.adapter.kind === 'local') await this.adapter.save('content_plan', this.state.content_plan);
     this.emit(); return full.id;
+  },
+  /** Bitácora de revisión de la planificación (solo agrega). */
+  async planEvent(plan_id, action, note = null) {
+    const row = { plan_id, action, note, by_name: this.user.name || null };
+    if (this.adapter.kind === 'supabase') {
+      const { data, error } = await this.supabase.from('plan_events').insert(row).select().single();
+      if (error) throw new Error(error.message);
+      this.state.plan_events = (this.state.plan_events || []).concat(data);
+    } else {
+      this.state.plan_events = (this.state.plan_events || []).concat({ ...row, id: Date.now() + Math.random(), at: new Date().toISOString() });
+      await this.adapter.save('plan_events', this.state.plan_events);
+    }
+  },
+  /** Cambia el estado de varias piezas y deja registro. Enviar: creador o equipo. Aprobar / pedir cambios: solo equipo (lo exige la base). */
+  async reviewPlans(ids, action, note = null) {
+    const now = new Date().toISOString();
+    const patch = action === 'enviado' ? { status: 'en_revision', submitted_at: now }
+      : action === 'aprobado' ? { status: 'aprobado', review_note: note, reviewed_by_name: this.user.name || null, reviewed_at: now }
+      : action === 'cambios' ? { status: 'cambios', review_note: note, reviewed_by_name: this.user.name || null, reviewed_at: now } : null;
+    for (const id of ids) {
+      if (patch) {
+        if (this.adapter.kind === 'supabase') { const { error } = await this.supabase.from('content_plan').update(patch).eq('id', id); if (error) throw new Error(error.message); }
+        this.state.content_plan = this.state.content_plan.map((r) => (r.id === id ? { ...r, ...patch, updated_at: now } : r));
+      }
+      try { await this.planEvent(id, action, note); } catch (e) { console.warn('plan_events', e.message); }
+    }
+    if (this.adapter.kind === 'local') await this.adapter.save('content_plan', this.state.content_plan);
+    this.emit();
   },
   async deletePlan(id) {
     if (this.adapter.kind === 'supabase') { const { error } = await this.supabase.from('content_plan').delete().eq('id', id); if (error) throw new Error(error.message); }
