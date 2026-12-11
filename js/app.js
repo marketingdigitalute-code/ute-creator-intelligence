@@ -166,7 +166,7 @@ function declutter(el) {
     if (h && !b.closest('form')) { h.append(' ', ic); b.remove(); }
   }
   for (const p of el.querySelectorAll('.card > p.small.muted, .card > p.muted, .section > p.muted, .card > .note')) {
-    if (p.closest('.empty, form, .modal, .ai-box, .step3, .choose') || p.textContent.trim().length < 50 || p.querySelector('a, button, input, select')) continue;
+    if (p.closest('.empty, form, .modal, .ai-box, .step3, .choose, .keep') || p.classList.contains('keep') || p.textContent.trim().length < 50 || p.querySelector('a, button, input, select')) continue;
     const h = p.parentElement.querySelector('h3, h2') || p.closest('.section')?.querySelector('.section-head h2');
     if (!h || h.contains(p)) continue;
     const ic = document.createElement('span'); ic.className = 'info inline-i'; ic.tabIndex = 0; ic.textContent = 'i';

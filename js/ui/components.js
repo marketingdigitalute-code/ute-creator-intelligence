@@ -142,12 +142,14 @@ export function table(cols, rows, { id, sort, sortDir = 'desc', max } = {}) {
 }
 
 // ---------- Modal, drawer, toast ----------
-export function modal(html, { wide = false, onClose } = {}) {
+export function modal(html, { wide = false, onClose, guard } = {}) {
   const ov = document.createElement('div'); ov.className = 'overlay';
   ov.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true">${html}</div>`;
   const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); onClose?.(); };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
-  ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) close(); });
+  // guard: permite frenar el cierre (p. ej. cambios sin guardar). Solo aplica a Esc, clic afuera y botones "Cancelar/✕".
+  const tryClose = () => { if (guard && !guard()) return; close(); };
+  const onKey = (e) => { if (e.key === 'Escape' && ov === [...document.querySelectorAll('.overlay')].at(-1)) tryClose(); };
+  ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) tryClose(); });
   document.addEventListener('keydown', onKey);
   document.body.appendChild(ov);
   ov.querySelector('button, input, select, a')?.focus();
