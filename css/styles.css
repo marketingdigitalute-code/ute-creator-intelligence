@@ -1296,3 +1296,34 @@ body.presenting .overlay { z-index: 10001; }
 .pl-inva { gap: 6px; flex-wrap: wrap; }
 .pl-empty { text-align: center; padding: 30px; }
 .pl-lastmod { margin: -4px 0 10px; }
+/* Datos generales del plan (brief) */
+.br h3 { margin: 18px 0 8px; font-size: 15px; }
+.br-row { display: flex; gap: 8px; margin-bottom: 6px; align-items: flex-start; }
+.br-row .input { flex: 1; }
+.br-row textarea { flex: 2; font-family: inherit; }
+/* Presentación con identidad UTE (azul y verde) */
+.pr-overlay { background: #1C4FC4; }
+.pr-kicker { color: #8BD46E !important; }
+.pr-big { font: 900 clamp(40px, 7vw, 92px)/.95 var(--sans); letter-spacing: -.02em; text-shadow: 4px 4px 0 #0E2F86; margin: 0 0 24px; }
+.pr-objs { display: grid; gap: 18px; max-width: 980px; }
+.pr-objs h3 { color: #fff !important; font-size: 20px; margin: 0 0 4px; text-transform: none; letter-spacing: 0; }
+.pr-objs p, .pr-cards p { margin: 0; font-size: 16px; line-height: 1.5; opacity: .9; }
+.pr-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
+.pr-cards > div { background: #fff; color: #1c1c1c; border-radius: 16px; padding: 18px 20px; box-shadow: 6px 6px 0 #0E2F86; }
+.pr-cards > div p { color: #1c1c1c; opacity: 1; } .pr-cards b { display: block; margin-bottom: 6px; }
+.pr-kpis > div { display: grid; place-items: center; text-align: center; min-height: 110px; font-size: 18px; }
+.pr-pills { display: flex; flex-wrap: wrap; gap: 14px; }
+.pr-pills > div { background: #fff; color: #1c1c1c; border-radius: 99px; padding: 12px 26px; display: grid; text-align: center; box-shadow: 4px 4px 0 #0E2F86; }
+.pr-pills span { font-size: 13px; } .pr-pills em { font-style: normal; font-size: 12px; color: #1C4FC4; font-weight: 700; }
+.pr-refs { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px; }
+.pr-refs h3 { color: #8BD46E !important; } .pr-refs a { color: #fff; display: block; margin: 4px 0; word-break: break-all; } .pr-refs p { margin: 0 0 8px; opacity: .85; font-size: 14px; }
+.pg { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; background: #fff; color: #222; padding: 8px; border-radius: 10px; }
+.pg-h { font-size: 11px; text-transform: uppercase; color: #777; padding: 2px 4px; }
+.pg-c { min-height: 70px; border-top: 1px solid #eee; padding: 3px 4px; font-size: 10.5px; display: grid; align-content: start; gap: 2px; }
+.pg-c.off { background: #f6f6f6; } .pg-c b { font-size: 11px; color: #555; }
+.pg-c span { display: flex; gap: 4px; align-items: baseline; line-height: 1.25; } .pg-c span i { width: 6px; height: 6px; border-radius: 50%; background: var(--fc); flex: none; }
+.pd-brief { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 18px; }
+.pd-brief h3, .pd-refs h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: #D97745; margin: 0 0 4px; }
+.pd-brief p, .pd-refs p { margin: 0 0 6px; }
+.pd-refs { margin-top: 18px; border-top: 1px solid #ddd; padding-top: 12px; }
+@media print { .pr-overlay .pr-big { text-shadow: none; color: #1C4FC4; } .pr-cards > div, .pr-pills > div { box-shadow: none; border: 1px solid #ccc; } }

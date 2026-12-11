@@ -7,7 +7,7 @@
 import { CONFIG } from '../config.js';
 
 export const COLLECTIONS = ['units', 'creators', 'creator_assignments', 'accounts', 'posts', 'post_metrics',
-  'account_snapshots', 'audiences', 'campaigns', 'imports', 'sync_runs', 'post_comment_stats', 'comment_handling', 'content_plan', 'creator_accounts', 'plan_events'];
+  'account_snapshots', 'audiences', 'campaigns', 'imports', 'sync_runs', 'post_comment_stats', 'comment_handling', 'content_plan', 'creator_accounts', 'plan_events', 'plan_briefs'];
 const TABLE = { accounts: 'social_accounts' }; // nombre de tabla en Supabase
 const tableOf = (c) => TABLE[c] || c;
 
@@ -53,7 +53,7 @@ class SupabaseAdapter {
       // paginación explícita: Supabase limita a 1000 filas por consulta
       for (;;) {
         const { data, error } = await this.sb.from(tableOf(c)).select('*').range(from, from + size - 1);
-        if (error) { if (['sync_runs', 'post_comment_stats', 'comment_handling', 'content_plan', 'creator_accounts', 'plan_events'].includes(c)) break; throw new Error(`${c}: ${error.message}`); }
+        if (error) { if (['sync_runs', 'post_comment_stats', 'comment_handling', 'content_plan', 'creator_accounts', 'plan_events', 'plan_briefs'].includes(c)) break; throw new Error(`${c}: ${error.message}`); }
         rows.push(...data); if (data.length < size) break; from += size;
       }
       out[c] = rows;
@@ -147,6 +147,24 @@ export const store = {
       try { await this.planEvent(id, action, note); } catch (e) { console.warn('plan_events', e.message); }
     }
     if (this.adapter.kind === 'local') await this.adapter.save('content_plan', this.state.content_plan);
+    this.emit();
+  },
+  /** Datos generales del plan de un mes (objetivos, etapa, pilares, KPIs, referencias). Uno por creador y mes. */
+  async saveBrief(b) {
+    const now = new Date().toISOString();
+    const row = { ...b, updated_at: now, updated_by_name: this.user.name || null };
+    const list = this.state.plan_briefs || [];
+    const ex = list.find((x) => (x.id && x.id === b.id) || ((x.creator_id || null) === (b.creator_id || null) && x.month === b.month));
+    if (ex) {
+      const { id, created_at, created_by, ...patch } = { ...row, id: ex.id };
+      if (this.adapter.kind === 'supabase') { const { error } = await this.supabase.from('plan_briefs').update(patch).eq('id', ex.id); if (error) throw new Error(error.message); }
+      this.state.plan_briefs = list.map((x) => (x.id === ex.id ? { ...x, ...patch } : x));
+    } else {
+      const full = { ...row, id: crypto.randomUUID(), created_by_name: this.user.name || null, created_at: now };
+      if (this.adapter.kind === 'supabase') { const { created_at, ...ins } = full; const { error } = await this.supabase.from('plan_briefs').insert(ins); if (error) throw new Error(error.message); }
+      this.state.plan_briefs = list.concat(full);
+    }
+    if (this.adapter.kind === 'local') await this.adapter.save('plan_briefs', this.state.plan_briefs);
     this.emit();
   },
   async deletePlan(id) {
