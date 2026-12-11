@@ -1341,3 +1341,4 @@ body.presenting .overlay { z-index: 10001; }
 .pl-sticky { position: sticky; bottom: -27px; margin-bottom: -26px; padding-bottom: 18px !important; background: var(--bg); padding: 12px 0 4px; border-top: 1px solid var(--line); z-index: 2; }
 .pl-hint .pill { cursor: pointer; }
 .pl-form label { align-content: start; } .pl-form label > .input { align-self: start; }
+.cm-k { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0 0 14px; }

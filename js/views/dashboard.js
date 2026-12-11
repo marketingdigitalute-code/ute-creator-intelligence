@@ -8,6 +8,7 @@ import { bindPostClicks } from './shared.js';
 import { topTriple } from './tops.js';
 import { drillAttr, bindDrills } from './drill.js';
 import { planDash } from './plan.js';
+import { store } from '../core/store.js';
 let DRILL_POSTS = [], DRILL_PERIOD = '';
 
 const ALL = { platform: 'all', unit: 'all', creator: 'all', format: 'all', funnel: 'all' };
@@ -33,7 +34,8 @@ function months12(to) {
 function compute(ctx) {
   const s = ctx.state, L = ctx.local;
   const all = s.accounts.filter((a) => s.posts.some((x) => x.account_id === a.id) || s.account_snapshots.some((x) => x.account_id === a.id));
-  const accs = all.filter((a) => (L.dPlat === 'all' || a.platform === L.dPlat) && (L.dWho === 'all' || a.unit_id === L.dWho) && (!L.dAcc || a.id === L.dAcc));
+  const crSet = L.dCr ? new Set((s.creator_accounts || []).filter((x) => x.creator_id === L.dCr).map((x) => x.account_id)) : null;
+  const accs = all.filter((a) => (L.dPlat === 'all' || a.platform === L.dPlat) && (L.dWho === 'all' || a.unit_id === L.dWho) && (!crSet || crSet.has(a.id)) && (!L.dAcc || a.id === L.dAcc));
   const ids = new Set(accs.map((a) => a.id));
   const cur = filterPosts(ctx.enriched, ALL, ctx.p).filter((x) => ids.has(x.account_id));
   const prev = filterPosts(ctx.enriched, ALL, ctx.prev).filter((x) => ids.has(x.account_id));
@@ -271,7 +273,7 @@ function evoTable(ms) {
 
 export const dashboardView = {
   render(ctx) {
-    const L = ctx.local; L.dPlat ??= 'all'; L.dWho ??= 'all'; L.dAcc ??= null;
+    const L = ctx.local; L.dPlat ??= 'all'; L.dWho ??= 'all'; L.dAcc ??= null; L.dCr ??= null;
     if (L.dWho !== 'all' && !ctx.state.units.some((u) => u.id === L.dWho)) L.dWho = 'all';
     if (!ctx.state.posts.length && !ctx.state.account_snapshots.length) return `<div class="page-head"><div><h1>Dashboard</h1></div></div><div class="card empty"><h3>Aún no hay datos</h3><p>Cargue datos desde el Inicio.</p><a class="btn primary" href="#inicio">Cargar datos</a></div>`;
     const D = compute(ctx); const { s, cur, prev, fc, fp, ms } = D; DRILL_POSTS = cur; DRILL_PERIOD = `${fmtDate(ctx.p.from)} – ${fmtDate(ctx.p.to)}`;
@@ -281,7 +283,9 @@ export const dashboardView = {
     const inst = s.units.filter((u) => u.type === 'institucional'), facs = s.units.filter((u) => u.type === 'facultad').sort((a, b) => a.name.localeCompare(b.name)), others = s.units.filter((u) => !['institucional', 'facultad'].includes(u.type) && s.accounts.some((a) => a.unit_id === u.id));
     const uo = (u) => `<option value="${esc(u.id)}" ${L.dWho === u.id ? 'selected' : ''}>${esc(uName(u))}</option>`;
     const unitOpts = `<option value="all">Toda la UTE (oficial + facultades)</option>${inst.map(uo).join('')}<optgroup label="Facultades">${facs.map(uo).join('')}</optgroup>${others.length ? `<optgroup label="Otras unidades">${others.map(uo).join('')}</optgroup>` : ''}`;
-    const pickAccs = D.all.filter((a) => (L.dPlat === 'all' || a.platform === L.dPlat) && (L.dWho === 'all' || a.unit_id === L.dWho));
+    const crSetP = L.dCr ? new Set((s.creator_accounts || []).filter((x) => x.creator_id === L.dCr).map((x) => x.account_id)) : null;
+    const pickAccs = D.all.filter((a) => (L.dPlat === 'all' || a.platform === L.dPlat) && (L.dWho === 'all' || a.unit_id === L.dWho) && (!crSetP || crSetP.has(a.id)));
+    const crOpts = store.user.role !== 'creador' ? s.creators.filter((c) => (s.creator_accounts || []).some((x) => x.creator_id === c.id)) : [];
     const sp = (k) => ms.map((m) => m[k]);
     const k = (xs) => ({ n: xs.length, reach: sum(xs, (x) => x.m.reach), views: sum(xs, (x) => x.m.views), inter: sum(xs, (x) => x.interactions), er: erOf(xs), shares: sum(xs, (x) => x.m.shares), saves: sum(xs, (x) => x.m.saves), comments: sum(xs, (x) => x.m.comments), watch: med(xs, (x) => x.m.avg_watch_s), clicks: sum(xs, (x) => x.m.clicks), leads: sum(xs, (x) => x.m.leads) });
     const c = k(cur), p = k(prev);
@@ -318,8 +322,9 @@ export const dashboardView = {
       <div class="card dpick">
         <div class="dpk"><label>Facultad</label><select id="dWho">${unitOpts}</select></div>
         <div class="dpk"><label>Red social</label><select id="dPlat">${[['all', 'Todas las redes'], ...Object.entries(PLATFORMS)].map(([k2, l]) => `<option value="${k2}" ${L.dPlat === k2 ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        ${crOpts.length ? `<div class="dpk"><label>Creador</label><select id="dCr"><option value="">Todos los creadores</option>${crOpts.map((c) => `<option value="${esc(c.id)}" ${L.dCr === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>` : ''}
         <div class="dpk"><label>Cuenta</label><select id="dAcc"><option value="">Todas (${pickAccs.length})</option>${pickAccs.map((a) => `<option value="${esc(a.id)}" ${L.dAcc === a.id ? 'selected' : ''}>${esc(PLATFORMS[a.platform])} · ${esc(a.handle)}</option>`).join('')}</select></div>
-        ${L.dWho !== 'all' || L.dPlat !== 'all' || L.dAcc ? '<button class="btn" id="dReset">Ver todo</button>' : ''}
+        ${L.dWho !== 'all' || L.dPlat !== 'all' || L.dAcc || L.dCr ? '<button class="btn" id="dReset">Ver todo</button>' : ''}
       </div>
       <nav class="dnav">${SECTIONS.map(([id, l], i) => `<button data-dgo="${id}"><i>${i + 1}</i>${l}</button>`).join('')}</nav>
 
@@ -376,7 +381,8 @@ export const dashboardView = {
     mountSparks(el); bindPostClicks(el, ctx); bindDrills(el, ctx, () => DRILL_POSTS, DRILL_PERIOD);
     el.querySelector('#dWho')?.addEventListener('change', (e) => { L.dWho = e.target.value; L.dAcc = null; ctx.rerender(); });
     el.querySelector('#dPlat')?.addEventListener('change', (e) => { L.dPlat = e.target.value; L.dAcc = null; ctx.rerender(); });
-    el.querySelector('#dReset')?.addEventListener('click', () => { L.dWho = 'all'; L.dPlat = 'all'; L.dAcc = null; ctx.rerender(); });
+    el.querySelector('#dReset')?.addEventListener('click', () => { L.dWho = 'all'; L.dPlat = 'all'; L.dAcc = null; L.dCr = null; ctx.rerender(); });
+    el.querySelector('#dCr')?.addEventListener('change', (e) => { L.dCr = e.target.value || null; L.dAcc = null; ctx.rerender(); });
     el.querySelector('#dAcc')?.addEventListener('change', (e) => { L.dAcc = e.target.value || null; ctx.rerender(); });
     el.querySelectorAll('[data-dacc]').forEach((r) => { const go = () => { L.dAcc = r.dataset.dacc; L.dWho = ctx.state.accounts.find((a) => a.id === r.dataset.dacc)?.unit_id || 'all'; ctx.rerender(); window.scrollTo({ top: 0, behavior: 'smooth' }); }; r.addEventListener('click', go); r.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }); });
     

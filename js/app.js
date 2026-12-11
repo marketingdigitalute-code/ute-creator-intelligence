@@ -11,6 +11,7 @@ import { destroyCharts, mountSparks } from './ui/charts.js';
 import { VIEWS, NAV, navFor, CREATOR_VIEWS } from './views/index.js';
 import { alertBell, alertBanner, openAlerts } from './views/alerts.js';
 import { planBadge } from './views/plan.js';
+import { pendingCount } from './views/comments.js';
 
 const app = { filters: { preset: 'mes_actual', platform: 'all', unit: 'all', creator: 'all', format: 'all', funnel: 'all', custom: null }, enrichedCache: null, view: 'inicio', local: {}, filtersOpen: false };
 globalThis.__app = app; // para depuración y pruebas
@@ -53,7 +54,7 @@ function shell() {
   initTooltips();
   $('#menuBtn').onclick = () => $('#side').classList.toggle('open');
   $('#helpBtn').onclick = openGlossary;
-  document.addEventListener('click', (e) => { if (e.target.closest('[data-open-alerts]')) openAlerts(buildCtx()); const g = e.target.closest('[data-goplan]'); if (g) window.__plTab = g.dataset.goplan; });
+  document.addEventListener('click', (e) => { if (e.target.closest('[data-open-alerts]')) location.hash = 'comentarios'; const g = e.target.closest('[data-goplan]'); if (g) window.__plTab = g.dataset.goplan; });
   $('#nav').addEventListener('click', () => $('#side').classList.remove('open'));
 }
 
@@ -132,6 +133,8 @@ function render() {
   if ($('#navMore') && $('#navMore a.active')) $('#navMore').open = true;
   const ctx = buildCtx();
   $('#alerts').innerHTML = alertBell(ctx);
+  const cmA = document.querySelector('#nav [data-view=comentarios]');
+  if (cmA) { cmA.querySelector('.nav-badge')?.remove(); const n = pendingCount(ctx); if (n) cmA.insertAdjacentHTML('beforeend', `<span class="nav-badge" title="Publicaciones con comentarios sin gestionar">${n}</span>`); }
   const plA = document.querySelector('#nav [data-view=planificacion]');
   if (plA) { plA.querySelector('.nav-badge')?.remove(); const n = planBadge(); if (n) plA.insertAdjacentHTML('beforeend', `<span class="nav-badge" title="${store.user.role === 'creador' ? 'Piezas con cambios pedidos' : 'Piezas esperando aprobación'}">${n}</span>`); }
   // Contenedor nuevo en cada render: evita que los listeners de vistas anteriores se acumulen.
