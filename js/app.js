@@ -8,12 +8,13 @@ import { GLOSSARY } from './core/glossary.js';
 import { buildDemo } from './core/demo.js';
 import { ICONS, esc, $, $$, initTooltips, modal, toast, animateCounts } from './ui/components.js';
 import { destroyCharts, mountSparks } from './ui/charts.js';
-import { VIEWS, NAV, navFor, CREATOR_VIEWS } from './views/index.js';
+import { VIEWS, NAV, navFor, CREATOR_VIEWS, REDIRECT } from './views/index.js';
 import { alertBell, alertBanner, openAlerts } from './views/alerts.js';
 import { planBadge } from './views/plan.js';
 import { pendingCount } from './views/comments.js';
 
-const app = { filters: { preset: 'mes_actual', platform: 'all', unit: 'all', creator: 'all', format: 'all', funnel: 'all', custom: null }, enrichedCache: null, view: 'inicio', local: {}, filtersOpen: false };
+const ARTI = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><line x1="32" y1="6" x2="32" y2="14" stroke="#0F4495" stroke-width="3" stroke-linecap="round"/><circle cx="32" cy="6" r="4" fill="#E8561E"/><rect x="8" y="14" width="48" height="40" rx="16" fill="#0F4495"/><rect x="14" y="21" width="36" height="25" rx="11" fill="#EAF1FF"/><circle cx="24" cy="32" r="4.5" fill="#0F4495"/><circle cx="40" cy="32" r="4.5" fill="#0F4495"/><circle cx="25.5" cy="30.5" r="1.4" fill="#fff"/><circle cx="41.5" cy="30.5" r="1.4" fill="#fff"/><path d="M26 39 Q32 44 38 39" stroke="#0F4495" stroke-width="2.6" fill="none" stroke-linecap="round"/><circle cx="18.5" cy="39" r="2.6" fill="#F7A9B8"/><circle cx="45.5" cy="39" r="2.6" fill="#F7A9B8"/><rect x="2" y="28" width="6" height="12" rx="3" fill="#E8561E"/><rect x="56" y="28" width="6" height="12" rx="3" fill="#E8561E"/></svg>`;
+const app = { filters: { preset: 'mes_actual', platform: 'all', unit: 'all', creator: 'all', format: 'all', funnel: 'all', custom: null }, enrichedCache: null, view: 'dashboard', local: {}, filtersOpen: false };
 globalThis.__app = app; // para depuración y pruebas
 
 function buildCtx() {
@@ -34,7 +35,7 @@ function buildCtx() {
 function shell() {
   document.body.innerHTML = `<div class="app">
     <aside class="side" id="side">
-      <div class="brand"><div class="brand-mark">UTE</div><div><b>Creator Intelligence</b><span>Dirección de Marketing</span></div></div>
+      <div class="brand"><div class="brand-mark arti">${ARTI}</div><div><b>ARTI</b><span>Dirección de Marketing</span></div></div>
       <nav class="nav" id="nav" aria-label="Secciones">${navFor(store.user.role).map((g) => { const links = g.items.map((i) => `<a href="#${i.id}" data-view="${i.id}">${ICONS[i.icon]}<span>${i.label}</span></a>`).join(''); return g.more ? `<details class="nav-more" id="navMore"><summary class="nav-group">${g.group}</summary>${links}</details>` : `${g.group ? `<div class="nav-group">${g.group}</div>` : ''}${links}`; }).join('')}</nav>
       <div class="side-foot" id="sidefoot"></div>
     </aside>
@@ -125,7 +126,7 @@ function filterBar(el, ctx) {
 function go(view) { location.hash = view; }
 function render() {
   const id = (location.hash || '#inicio').slice(1);
-  app.view = VIEWS[id] ? id : 'inicio';
+  const rid = REDIRECT[id] || id; app.view = VIEWS[rid] ? rid : 'dashboard';
   if (store.user.role === 'creador' && !CREATOR_VIEWS.has(app.view)) app.view = 'dashboard';
   destroyCharts();
   renderTop();
@@ -253,7 +254,7 @@ export async function loadDemo() {
 function loginScreen() {
   return new Promise((res) => {
     document.body.innerHTML = `<div class="login"><form class="card" id="lf" style="width:min(420px,100%);padding:30px">
-      <div class="brand" style="padding:0 0 18px"><div class="brand-mark">UTE</div><div><b>Creator Intelligence</b><span>Acceso para la Dirección de Marketing</span></div></div>
+      <div class="brand" style="padding:0 0 18px"><div class="brand-mark arti">${ARTI}</div><div><b>ARTI</b><span>Acceso para la Dirección de Marketing</span></div></div>
       <div class="form"><div class="field"><label for="em">Correo institucional</label><input class="input" id="em" type="email" autocomplete="username" required></div>
       <div class="field"><label for="pw">Contraseña</label><input class="input" id="pw" type="password" autocomplete="current-password" required></div>
       <div id="lerr" class="small" style="color:var(--down)"></div><button class="btn primary" type="submit">Ingresar</button>
@@ -269,7 +270,7 @@ const AUTH_FLOW = /type=(invite|recovery)/.test(location.hash) ? (location.hash.
 function setPasswordScreen(kind) {
   return new Promise((res) => {
     document.body.innerHTML = `<div class="login"><form class="card" id="spf" style="width:min(420px,100%);padding:30px">
-      <div class="brand" style="padding:0 0 18px"><div class="brand-mark">UTE</div><div><b>Creator Intelligence</b><span>${kind === 'invite' ? 'Bienvenido: cree su clave' : 'Cree una clave nueva'}</span></div></div>
+      <div class="brand" style="padding:0 0 18px"><div class="brand-mark arti">${ARTI}</div><div><b>ARTI</b><span>${kind === 'invite' ? 'Bienvenido: cree su clave' : 'Cree una clave nueva'}</span></div></div>
       <div class="form"><div class="field"><label for="np1">Clave nueva (mínimo 8 caracteres)</label><input class="input" id="np1" type="password" autocomplete="new-password" minlength="8" required></div>
       <div class="field"><label for="np2">Repita la clave</label><input class="input" id="np2" type="password" autocomplete="new-password" minlength="8" required></div>
       <div id="sperr" class="small" style="color:var(--down)"></div><button class="btn primary" type="submit">Guardar clave y entrar</button></div></form></div>`;

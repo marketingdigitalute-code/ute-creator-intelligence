@@ -9,6 +9,7 @@ import { topTriple } from './tops.js';
 import { drillAttr, bindDrills } from './drill.js';
 import { planDash } from './plan.js';
 import { store } from '../core/store.js';
+import { pendingCount } from './comments.js';
 let DRILL_POSTS = [], DRILL_PERIOD = '';
 
 const ALL = { platform: 'all', unit: 'all', creator: 'all', format: 'all', funnel: 'all' };
@@ -28,6 +29,25 @@ function months12(to) {
     out.push({ key: `${yy}-${String(mm + 1).padStart(2, '0')}`, label: `${MES[mm]} ${String(yy).slice(2)}`, from: `${yy}-${String(mm + 1).padStart(2, '0')}-01`, to: new Date(yy, mm + 1, 0).toISOString().slice(0, 10) }); }
   const last = out[out.length - 1]; if (to < last.to) { last.partial = Number(to.slice(8, 10)); }
   return out;
+}
+
+
+/** Lo más destacado reciente: últimos 7 días con datos, dentro del alcance elegido (facultad/red/creador/cuenta). */
+function highlights(ctx, D) {
+  const ids = new Set(D.accs.map((a) => a.id));
+  const xs = (ctx.enriched || []).filter((x) => ids.has(x.account_id) && x.published_at);
+  if (!xs.length) return '';
+  const last = xs.map((x) => x.published_at.slice(0, 10)).sort().at(-1);
+  const from = new Date(new Date(last + 'T12:00:00').getTime() - 6 * 864e5).toISOString().slice(0, 10);
+  const rec = xs.filter((x) => { const d = x.published_at.slice(0, 10); return d >= from && d <= last; });
+  const top = (k) => rec.filter((x) => isNum(x.m[k]) && x.m[k] > 0).sort((a, b) => b.m[k] - a.m[k])[0];
+  const box = (label, k, unit) => { const x = top(k);
+    return `<div class="hl" ${x ? `data-post="${esc(x.id)}" role="button" tabindex="0"` : ''}><div class="hl-k">${label}</div>${x ? `${thumb(x)}<div class="hl-t">${esc(x.title || 'Sin título')}</div><div class="hl-s">${platBadge(x.platform)} <b>${fmt(x.m[k], 'int')}</b> ${unit} · ${fmtDate(x.published_at)}</div>` : '<div class="hl-na">No disponible</div>'}</div>`; };
+  const pend = pendingCount(ctx);
+  const inter = sum(rec, (x) => x.interactions), reach = sum(rec, (x) => x.m.reach);
+  return `<section class="dsec dhl"><h2>Lo más destacado reciente <span class="small muted" style="font-weight:400">· ${fmtDate(from)} – ${fmtDate(last)} (últimos 7 días con publicaciones)</span></h2>
+    <div class="hl-sum"><span><b>${rec.length}</b> publicaciones</span><span><b>${isNum(reach) ? fmt(reach, 'int') : 'No disponible'}</b> de alcance</span><span><b>${isNum(inter) ? fmt(inter, 'int') : 'No disponible'}</b> interacciones</span>${pend ? `<a href="#comentarios" class="hl-alert">${pend} ${pend === 1 ? 'publicación' : 'publicaciones'} con comentarios sin gestionar ›</a>` : ''}</div>
+    <div class="hl-grid">${box('Más alcance', 'reach', 'de alcance')}${box('Más guardados', 'saves', 'guardados')}${box('Más compartidos', 'shares', 'compartidos')}${box('Más comentados', 'comments', 'comentarios')}</div></section>`;
 }
 
 /** Todo lo que el dashboard necesita, para el alcance elegido. */
@@ -275,7 +295,7 @@ export const dashboardView = {
   render(ctx) {
     const L = ctx.local; L.dPlat ??= 'all'; L.dWho ??= 'all'; L.dAcc ??= null; L.dCr ??= null;
     if (L.dWho !== 'all' && !ctx.state.units.some((u) => u.id === L.dWho)) L.dWho = 'all';
-    if (!ctx.state.posts.length && !ctx.state.account_snapshots.length) return `<div class="page-head"><div><h1>Dashboard</h1></div></div><div class="card empty"><h3>Aún no hay datos</h3><p>Cargue datos desde el Inicio.</p><a class="btn primary" href="#inicio">Cargar datos</a></div>`;
+    if (!ctx.state.posts.length && !ctx.state.account_snapshots.length) return `<div class="page-head"><div><h1>Inicio</h1></div></div><div class="card empty"><h3>Aún no hay datos</h3><p>Cargue datos desde Actualizar datos.</p><a class="btn primary" href="#actualizar">Cargar datos</a></div>`;
     const D = compute(ctx); const { s, cur, prev, fc, fp, ms } = D; DRILL_POSTS = cur; DRILL_PERIOD = `${fmtDate(ctx.p.from)} – ${fmtDate(ctx.p.to)}`;
     if (L.dAcc && !D.accs.length) { L.dAcc = null; return dashboardView.render(ctx); }
     const acc = L.dAcc ? D.accs[0] : null;
@@ -318,7 +338,7 @@ export const dashboardView = {
     const audBody = `<div class="dgrid g2">${card(`Ciudades ${covA(A.city)}`, A.city.rows.length ? cv('dCity') : na('TikTok no entrega ciudades; para Meta importe el reporte de audiencia.'))}${card(`Edad ${covA(A.age)}`, A.age.rows.length ? cv('dAge') : na('TikTok no entrega edades por API.'))}</div>
         <div class="dgrid g2">${card(`¿A qué hora está conectada? ${covA(A.hour)}`, A.hour.rows.length ? cv('dHour', 'sm') : na('Importe "seguidores en línea" de Instagram. Mientras tanto vea el mejor horario por rendimiento en Insights.'))}${card(`¿Qué día está más activa? ${covA(A.day)}`, A.day.rows.length ? cv('dDay', 'sm') : na('Sin dato de actividad por día.'))}</div>
         <div class="dgrid g2">${card(`Género ${covA(A.gen)}`, A.gen.rows.length ? cv('dGen', 'sm') : na('No importado.'))}${card(`Países ${covA(A.country)}`, A.country.rows.length ? cv('dCty', 'sm') : na('No importado.'))}</div>`;
-    return `<div class="page-head"><div><h1>Dashboard</h1></div></div>
+    return `<div class="page-head"><div><h1>${store.user.role === 'creador' ? 'Mi inicio' : 'Inicio'}</h1></div></div>
       <div class="card dpick">
         <div class="dpk"><label>Facultad</label><select id="dWho">${unitOpts}</select></div>
         <div class="dpk"><label>Red social</label><select id="dPlat">${[['all', 'Todas las redes'], ...Object.entries(PLATFORMS)].map(([k2, l]) => `<option value="${k2}" ${L.dPlat === k2 ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
@@ -326,6 +346,7 @@ export const dashboardView = {
         <div class="dpk"><label>Cuenta</label><select id="dAcc"><option value="">Todas (${pickAccs.length})</option>${pickAccs.map((a) => `<option value="${esc(a.id)}" ${L.dAcc === a.id ? 'selected' : ''}>${esc(PLATFORMS[a.platform])} · ${esc(a.handle)}</option>`).join('')}</select></div>
         ${L.dWho !== 'all' || L.dPlat !== 'all' || L.dAcc || L.dCr ? '<button class="btn" id="dReset">Ver todo</button>' : ''}
       </div>
+      ${acc ? '' : highlights(ctx, D)}
       <nav class="dnav">${SECTIONS.map(([id, l], i) => `<button data-dgo="${id}"><i>${i + 1}</i>${l}</button>`).join('')}</nav>
 
       <div class="dkpis k7">${tile('Seguidores', fc.end, fp.endCmp, 'int', sp('fol'))}${tile('Crecimiento neto', fc.net, fp.netCmp, 'int', sp('net'), '#2F7D5B')}${tile('Alcance', c.reach, p.reach, 'int', sp('reach'))}${tile('Reproducciones', c.views, p.views, 'int', sp('views'), '#8E5BB5')}${tile('Interacciones', c.inter, p.inter, 'int', sp('inter'), '#E8561E')}${tile('Engagement', c.er, p.er, 'pct2', sp('er'), '#E8561E')}${tile('Publicaciones', c.n, p.n, 'int', sp('n'), '#5B8DD6')}</div>
@@ -429,7 +450,7 @@ export const dashboardView = {
 // ---------------- Resumen ejecutivo: solo cómo evolucionó ----------------
 export const execSummary = {
   render(ctx) {
-    if (!ctx.state.posts.length && !ctx.state.account_snapshots.length) return `<div class="page-head"><div><h1>Resumen ejecutivo</h1></div></div><div class="card empty"><h3>Aún no hay datos</h3><a class="btn primary" href="#inicio">Cargar datos</a></div>`;
+    if (!ctx.state.posts.length && !ctx.state.account_snapshots.length) return `<div class="page-head"><div><h1>Resumen ejecutivo</h1></div></div><div class="card empty"><h3>Aún no hay datos</h3><a class="btn primary" href="#actualizar">Cargar datos</a></div>`;
     const L = { dPlat: 'all', dWho: 'all', dAcc: null };
     const D = compute({ ...ctx, local: L }); const { cur, prev, fc, fp, ms, s } = D; DRILL_POSTS = cur; DRILL_PERIOD = `${fmtDate(ctx.p.from)} – ${fmtDate(ctx.p.to)}`;
     const sp = (k) => ms.map((m) => m[k]);

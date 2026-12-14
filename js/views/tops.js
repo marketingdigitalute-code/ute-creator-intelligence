@@ -30,14 +30,17 @@ export function topTriple(ctx, posts, n = 3) {
 
 /** Tablero con pestañas por métrica y filtro por red (para Rankings). */
 export function topBoard(ctx, posts) {
-  const L = ctx.local, s = ctx.state; L.tpM ??= 'saves'; L.tpP ??= 'all'; L.tpN ??= 20;
+  const L = ctx.local, s = ctx.state; L.tpM ??= 'saves'; L.tpP ??= 'all'; L.tpN ??= 20; L.tpA ??= 'all';
   const plats = Object.keys(PLATFORMS).filter((pk) => posts.some((x) => x.platform === pk));
-  const ps = posts.filter((x) => L.tpP === 'all' || x.platform === L.tpP);
+  const accIds = [...new Set(posts.filter((x) => L.tpP === 'all' || x.platform === L.tpP).map((x) => x.account_id))];
+  if (L.tpA !== 'all' && !accIds.includes(L.tpA)) L.tpA = 'all';
+  const ps = posts.filter((x) => (L.tpP === 'all' || x.platform === L.tpP) && (L.tpA === 'all' || x.account_id === L.tpA));
   const xs = topOf(ps, L.tpM, L.tpN), total = topOf(ps, L.tpM, 1e9).length;
   const others = Object.keys(TOP_METRICS).filter((k) => k !== L.tpM).slice(0, 4);
   return `<div class="card tp-board">
     <div class="tp-tabs">${Object.entries(TOP_METRICS).map(([k, [l]]) => `<button class="qchip ${L.tpM === k ? 'on' : ''}" data-tpm="${k}">${esc(l)}</button>`).join('')}</div>
     <div class="tp-tabs tp-plat">${[['all', 'Todas las redes'], ...plats.map((pk) => [pk, PLATFORMS[pk]])].map(([k, l]) => `<button class="chip-x ${L.tpP === k ? 'on' : ''}" data-tpp="${k}">${esc(l)}</button>`).join('')}</div>
+    ${accIds.length > 1 && accIds.length <= 12 ? `<div class="tp-tabs tp-plat">${[['all', 'Todas las cuentas'], ...accIds.map((id) => [id, accountOf(s, id)?.handle || 'Cuenta'])].map(([k, l]) => `<button class="chip-x ${L.tpA === k ? 'on' : ''}" data-tpa="${esc(k)}">${esc(l)}</button>`).join('')}</div>` : ''}
     ${xs.length ? `<div class="table-wrap"><table class="ctab tp-table"><thead><tr><th>#</th><th></th><th>Publicación</th><th class="r">${esc(TOP_METRICS[L.tpM][0])}</th>${others.map((k) => `<th class="r">${esc(TOP_METRICS[k][0])}</th>`).join('')}<th></th></tr></thead><tbody>
       ${xs.map((x, i) => `<tr><td class="muted">${i + 1}</td><td class="cth" data-post="${esc(x.id)}">${thumb(x)}</td><td data-post="${esc(x.id)}" class="ctt"><b>${esc(x.title)}</b><div class="rank-sub">${platBadge(x.platform)} <span>${esc(accountOf(s, x.account_id)?.handle || '')}</span><span>· ${esc(FORMATS[x.format] || '')}</span><span>· ${fmtDate(x.published_at)}</span></div></td>
         <td class="r"><b class="tp-big">${fmt(TOP_METRICS[L.tpM][1](x), 'int')}</b></td>${others.map((k) => { const v = TOP_METRICS[k][1](x); return `<td class="r">${isNum(v) ? fmt(v, 'int') : '—'}</td>`; }).join('')}<td>${openLink(x)}</td></tr>`).join('')}
@@ -50,5 +53,6 @@ export function bindTopBoard(el, ctx) {
   const L = ctx.local;
   el.querySelectorAll('[data-tpm]').forEach((b) => b.addEventListener('click', () => { L.tpM = b.dataset.tpm; L.tpN = 20; ctx.rerender(); }));
   el.querySelectorAll('[data-tpp]').forEach((b) => b.addEventListener('click', () => { L.tpP = b.dataset.tpp; L.tpN = 20; ctx.rerender(); }));
+  el.querySelectorAll('[data-tpa]').forEach((b) => b.addEventListener('click', () => { L.tpA = b.dataset.tpa; L.tpN = 20; ctx.rerender(); }));
   el.querySelector('#tpMore')?.addEventListener('click', () => { L.tpN += 20; ctx.rerender(); });
 }

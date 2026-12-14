@@ -146,7 +146,7 @@ function postAnalysis(ctx, id) {
 export const insightsView = {
   render(ctx) {
     const s = ctx.state, L = ctx.local;
-    if (!s.posts.length) return `<div class="page-head"><div><h1>Guía de contenido</h1></div></div><div class="card empty"><h3>Sin publicaciones</h3><p>Cargue datos desde el Inicio.</p><a class="btn primary" href="#inicio">Cómo cargar datos</a></div>`;
+    if (!s.posts.length) return `<div class="page-head"><div><h1>Guía de contenido</h1></div></div><div class="card empty"><h3>Sin publicaciones</h3><p>Cargue datos desde el Inicio.</p><a class="btn primary" href="#actualizar">Cómo cargar datos</a></div>`;
     L.iMode ??= 'acc'; L.iScope ??= 'all'; L.iPlat ??= 'all';
     const inst = (a) => s.units.find((u) => u.id === a.unit_id)?.type === 'institucional';
     const live = s.accounts.filter((a) => s.posts.some((x) => x.account_id === a.id));

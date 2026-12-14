@@ -161,7 +161,7 @@ const reviewBox = (r) => (r.review_note && ['cambios', 'aprobado', 'en_revision'
 function card(r, s, comp) {
   const a = s.accounts.find((x) => x.id === r.account_id); const st = STATUS[r.status] || STATUS.idea; const c = comp?.get(r.id); const cc = c && COMP[c.k];
   return `<button class="pl-card ${r.status === 'cambios' ? 'is-cambios' : ''}" data-plan="${esc(r.id)}" style="--pc:${PLAT_COLOR[r.platform] || '#999'};--sc:${st[1]}" title="${esc(`${r.title}\n${PLATFORMS[r.platform] || ''} · ${FORMATS[r.format] || ''} · ${a?.handle || ''}\n${st[0]}${cc && c.k !== 'programado' ? ` · ${cc[0]}` : ''}`)}">
-    <span class="pl-t">${esc(r.planned_time || '--:--')}</span><span class="pl-f" style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}">${FORMAT_SHORT[r.format] || '·'}</span><span class="pl-n">${esc(r.title)}</span>${cc && cc[2] ? `<i class="pl-c" style="--cc:${cc[1]}" title="${cc[0]}">${cc[2]}</i>` : `<i class="pl-s" title="${st[0]}"></i>`}</button>`;
+    ${r.planned_time ? `<span class="pl-t">${esc(r.planned_time)}</span>` : ''}<span class="pl-f" style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}">${FORMAT_SHORT[r.format] || '·'}</span><span class="pl-n">${esc(r.title)}</span>${cc && cc[2] ? `<i class="pl-c" style="--cc:${cc[1]}" title="${cc[0]}">${cc[2]}</i>` : `<i class="pl-s" title="${st[0]}"></i>`}</button>`;
 }
 
 const TABS = () => (isStaffUser() ? [['inv', 'Calendarios'], ['cal', 'Calendario'], ['rev', 'Bandeja de aprobación'], ['cum', 'Cumplimiento']] : [['inv', 'Mis calendarios'], ['cal', 'Calendario'], ['rev', 'Mis envíos'], ['cum', 'Mi cumplimiento']]);
@@ -202,7 +202,7 @@ export const planView = {
     el.querySelector('#plUnit')?.addEventListener('change', (e) => { L.plUnit = e.target.value || null; L.plAcc = null; ctx.rerender(); });
     el.querySelector('#plAcc')?.addEventListener('change', (e) => { L.plAcc = e.target.value || null; ctx.rerender(); });
     el.querySelector('#plCr')?.addEventListener('change', (e) => { L.plCr = e.target.value || null; ctx.rerender(); });
-    el.querySelector('#plNew')?.addEventListener('click', () => openEditor(ctx, { planned_date: L.plMonth === today().slice(0, 7) ? today() : `${L.plMonth}-01` }));
+    el.querySelector('#plNew')?.addEventListener('click', () => quickAdd(ctx, L.plMonth === today().slice(0, 7) ? today() : `${L.plMonth}-01`));
     el.querySelector('#plNewCal')?.addEventListener('click', () => newCalendar(ctx));
     el.querySelector('#plNewCal2')?.addEventListener('click', () => newCalendar(ctx));
     el.querySelector('#plBrief')?.addEventListener('click', () => { const cr = scopeCr(L); if (isStaffUser() && !cr) { toast('Elija primero un creador en el filtro'); return; } openBrief(ctx, cr, L.plMonth); });
@@ -211,7 +211,7 @@ export const planView = {
     el.querySelector('#plDoc')?.addEventListener('click', () => approvalDoc(ctx, monthRows()));
     el.querySelector('#plSendAll')?.addEventListener('click', async () => {
       const xs = monthRows().filter((r) => ['idea', 'borrador', 'cambios'].includes(r.status));
-      const miss = [['copy', 'copy'], ['planned_time', 'hora'], ['topic', 'pilar']].map(([k, l]) => [l, xs.filter((r) => !r[k]).length]).filter(([, n]) => n);
+      const miss = [['script', 'idea o guion']].map(([k, l]) => [l, xs.filter((r) => !r[k]).length]).filter(([, n]) => n);
       const noBrief = !briefOf(ctx.state, scopeCr(L), L.plMonth);
       if (!(await confirmBox('Enviar a revisión', `Se enviarán <b>${xs.length}</b> piezas de ${MONTHS[+L.plMonth.slice(5) - 1]} al equipo de marketing para que las aprueben o pidan ajustes. Después puede seguir editándolas.${miss.length || noBrief ? `<br><br><b>Antes de enviar, revise:</b><br>${miss.map(([l, n]) => `· ${n} pieza${n > 1 ? 's' : ''} sin ${l}`).join('<br>')}${noBrief ? `${miss.length ? '<br>' : ''}· El mes no tiene objetivos y pilares` : ''}` : ''}`, miss.length || noBrief ? 'Enviar igual' : 'Enviar'))) return;
       try { await store.reviewPlans(xs.map((r) => r.id), 'enviado'); toast(`${xs.length} piezas enviadas a revisión`); ctx.rerender(); } catch (err) { toast('No se pudo enviar: ' + err.message); }
@@ -243,7 +243,7 @@ export const planView = {
         }
         return;
       }
-      const d = e.target.closest('[data-newday]'); if (d && (e.target.closest('.pl-add') || e.target === d)) openEditor(ctx, { planned_date: d.dataset.newday });
+      const d = e.target.closest('[data-newday]'); if (d && (e.target.closest('.pl-add') || e.target === d || e.target.closest('.cal-d'))) quickAdd(ctx, d.dataset.newday);
     });
   },
 };
@@ -259,8 +259,7 @@ function guideHtml(ctx, all) {
     const hasB = !!briefOf(s, store.user.creator_id || '', ym);
     steps = [
       ['Crear el calendario del mes', rows.length > 0 || hasB, 'newcal'],
-      ['Objetivos y pilares', hasB, 'brief'],
-      ['Cargar cada publicación en su día', rows.length > 0, 'cal'],
+      ['Tocar cada día y escribir qué se publica', rows.length > 0, 'cal'],
       ['Enviar a revisión', rows.length > 0 && !rows.some((r) => ['idea', 'borrador'].includes(r.status)), 'cal'],
       ['Corregir si piden ajustes', rows.length > 0 && rows.every((r) => ['aprobado', 'publicado'].includes(r.status)), 'rev'],
       ['Publicar y ver mi cumplimiento', false, 'cum'],
@@ -321,15 +320,14 @@ function newCalendar(ctx) {
   const m = modal(`<div class="modal-head"><h2>Nuevo calendario</h2><button class="btn ghost" data-close aria-label="Cerrar">${ICONS.x}</button></div>
     <div class="pl-form" style="grid-template-columns:1fr 1fr"><label>Mes <input class="input" type="month" id="ncM" value="${def}"></label>
     ${isStaff ? `<label>Creador <select class="input" id="ncC"><option value="">Sin asignar</option>${(crs.length ? crs : s.creators).map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>` : ''}</div>
-    <p class="small muted">Se abre el calendario de ese mes para ir agregando cada publicación en su día. Si ya existe, se abre el existente.</p>
-    <div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="ncOk">Crear y agregar primera pieza</button></div>`);
+    <p class="small muted keep">Se abre el calendario del mes. Luego toque cada día para agregar lo que va a publicar (puede poner varias piezas el mismo día). Si ya existe, se abre el existente.</p>
+    <div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="ncOk">Abrir calendario</button></div>`);
   m.el.querySelector('#ncOk').onclick = () => {
     const ym = m.el.querySelector('#ncM').value; if (!/^\d{4}-\d{2}$/.test(ym)) { toast('Elija un mes'); return; }
     const cr = isStaff ? m.el.querySelector('#ncC').value : (store.user.creator_id || '');
     const exists = (s.content_plan || []).some((r) => r.planned_date.startsWith(ym) && (!isStaff || (r.creator_id || '') === cr));
     m.close(); L.plMonth = ym; L.plTab = 'cal'; L.plAcc = null; if (isStaff) L.plCr = cr || null; ctx.rerender();
-    if (exists) toast('Ese calendario ya existía: se abrió para editar');
-    else openEditor(ctx, { planned_date: ym === today().slice(0, 7) ? today() : `${ym}-01`, creator_id: cr || '' });
+    toast(exists ? 'Ese calendario ya existía: se abrió para editar' : 'Toque un día del calendario para agregar su primera pieza');
   };
 }
 
@@ -429,6 +427,55 @@ function complianceTab(ctx, rows) {
 }
 
 /** Formulario de una pieza, con el flujo de revisión según el rol. */
+/** Alta rápida (pensada para el creador): día ya elegido, pocos campos, sin hora. Permite apilar varias piezas el mismo día. */
+function quickAdd(ctx, date, extra = {}) {
+  const s = ctx.state, L = ctx.local;
+  const accs = myAccounts(ctx).filter((a) => !L.plUnit || a.unit_id === L.plUnit);
+  const cr = extra.creator_id ?? (isStaffUser() ? L.plCr || '' : store.user.creator_id || '');
+  const fmts = ['reel', 'carrusel', 'historia', 'imagen', 'video', 'tiktok'];
+  let f0 = { format: 'reel', topic: '', account_id: L.plAcc || (accs.length === 1 ? accs[0].id : '') };
+  let dirty = false;
+  const m = modal('', { guard: () => !dirty || confirm('Tiene una pieza sin guardar. ¿Salir sin guardar?') });
+  const [y, mo, d] = date.split('-').map(Number);
+  const draw = () => {
+    const dayRows = planned(ctx).filter((r) => r.planned_date === date && (!cr || r.creator_id === cr));
+    const used = [...new Set([...(briefOf(s, cr, date.slice(0, 7))?.pillars || []).map((p) => p.name), ...(s.content_plan || []).filter((r) => !cr || r.creator_id === cr).map((r) => r.topic)].filter(Boolean))].slice(0, 10);
+    m.el.innerHTML = `<div class="modal-head"><h2>${WEEKDAYS[weekdayOf(date)]} ${d} de ${MONTHS[mo - 1]}</h2><button class="btn ghost" data-close aria-label="Cerrar">${ICONS.x}</button></div>
+      ${dayRows.length ? `<div class="qa-day"><div class="small muted">Ya en este día</div>${dayRows.map((r) => `<div class="qa-item" data-qopen="${esc(r.id)}" role="button" tabindex="0"><b>${esc(FORMATS[r.format] || '')}</b> “${esc(r.title)}”${r.topic ? ` <span class="pill">${esc(r.topic)}</span>` : ''}</div>`).join('')}</div>` : ''}
+      <form class="qa-form" id="qaForm">
+        <label><span>Pilar <span class="muted small">(opcional)</span></span><input class="input" name="topic" maxlength="60" value="${esc(f0.topic)}" placeholder="Escriba el pilar, ej.: Vida universitaria">
+          ${used.length ? `<span class="qa-chips">${used.map((t) => `<button type="button" class="pill ${f0.topic === t ? 'p-hi' : ''}" data-qtopic="${esc(t)}">${esc(t)}</button>`).join('')}</span>` : ''}</label>
+        <div><div class="qa-lab">Formato</div><span class="qa-chips">${fmts.map((k) => `<button type="button" class="pill ${f0.format === k ? 'p-hi' : ''}" data-qfmt="${k}">${FORMATS[k]}</button>`).join('')}</span></div>
+        <label>Título del post <input class="input" name="title" required maxlength="140" placeholder="Ej.: ¿Por qué deberías estudiar…?"></label>
+        <label>Idea, contenido o guion <textarea class="input" name="script" rows="5" placeholder="Qué se va a ver o decir. Puede escribirlo en viñetas, una idea por línea."></textarea></label>
+        <label><span>Copy <span class="muted small">(opcional)</span></span><textarea class="input" name="copy" rows="2" placeholder="Texto que acompaña la publicación"></textarea></label>
+        ${accs.length > 1 ? `<label>Cuenta <select class="input" name="account_id" required><option value="">Elegir…</option>${accs.map((a) => `<option value="${esc(a.id)}" ${f0.account_id === a.id ? 'selected' : ''}>${esc(accLabel(a))}</option>`).join('')}</select></label>` : ''}
+        <div class="row qa-actions"><button type="button" class="btn ghost" id="qaMore" title="Hora, embudo, estado y más">Más opciones</button><span style="flex:1"></span>
+          <button type="button" class="btn" id="qaAnother">Guardar y agregar otra este día</button><button class="btn primary" type="submit">Guardar</button></div>
+      </form>`;
+    const f = m.el.querySelector('#qaForm');
+    m.el.querySelectorAll('[data-qtopic]').forEach((b) => b.addEventListener('click', () => { f.topic.value = b.dataset.qtopic; m.el.querySelectorAll('[data-qtopic]').forEach((x) => x.classList.toggle('p-hi', x === b)); }));
+    m.el.querySelectorAll('[data-qfmt]').forEach((b) => b.addEventListener('click', () => { f0.format = b.dataset.qfmt; m.el.querySelectorAll('[data-qfmt]').forEach((x) => x.classList.toggle('p-hi', x === b)); }));
+    f.addEventListener('input', () => { dirty = true; });
+    m.el.querySelectorAll('[data-qopen]').forEach((b) => b.addEventListener('click', () => { const r = (s.content_plan || []).find((x) => x.id === b.dataset.qopen); if (r) { dirty = false; m.close(); openEditor(ctx, r); } }));
+    const row = () => {
+      const acc = s.accounts.find((a) => a.id === (f.account_id ? f.account_id.value : f0.account_id));
+      return { title: f.title.value.trim(), topic: f.topic.value.trim() || null, script: f.script.value.trim() || null, copy: f.copy.value.trim() || null, format: f0.format, planned_date: date, planned_time: null,
+        account_id: acc?.id || '', platform: acc?.platform || '', unit_id: acc?.unit_id || null, status: 'idea', creator_id: cr || null };
+    };
+    const save = async () => {
+      if (!f.reportValidity()) return null;
+      const r = row(); if (!r.account_id) { toast(accs.length ? 'Elija la cuenta' : 'No tiene cuentas asignadas: pida a marketing que le asigne una'); return null; }
+      try { const id = await store.savePlan(r); dirty = false; f0 = { ...f0, topic: r.topic || '', account_id: r.account_id }; L.plMonth = date.slice(0, 7); return id; } catch (err) { toast('No se pudo guardar: ' + err.message); return null; }
+    };
+    f.addEventListener('submit', async (e) => { e.preventDefault(); if (await save()) { toast('Guardado'); m.close(); ctx.rerender(); } });
+    m.el.querySelector('#qaAnother').onclick = async () => { if (await save()) { toast('Guardado. Agregue la siguiente.'); ctx.rerender(); draw(); m.el.querySelector('[name=title]')?.focus(); } };
+    m.el.querySelector('#qaMore').onclick = () => { const r = row(); dirty = false; m.close(); openEditor(ctx, { ...r, topic: r.topic || '', script: r.script || '', copy: r.copy || '', planned_time: '' }); };
+    setTimeout(() => m.el.querySelector('[name=title]')?.focus(), 30);
+  };
+  draw();
+}
+
 function openEditor(ctx, r0) {
   const s = ctx.state, L = ctx.local;
   const accs = myAccounts(ctx);
@@ -671,40 +718,67 @@ function briefSlides(s, b, rows) {
   return { head, tail };
 }
 
-/** Calendario mensual en una diapositiva (estilo Notion): cada día con sus piezas. */
-function monthGrid(s, rows, ym) {
+/** Colores por pilar (pastel, texto oscuro legible). Sin pilar = gris. */
+const PCOL = ['#9DBBE6', '#C6EFC0', '#F7B3E3', '#FBE19A', '#D2C3F5', '#FFC8A8', '#A9E3DE', '#E3D5B8'];
+function pillarColors(s, rows, brief) {
+  const names = [...new Set([...(brief?.pillars || []).map((p) => p.name), ...rows.map((r) => r.topic)].filter(Boolean))];
+  const used = names.filter((n) => rows.some((r) => (r.topic || '').toLowerCase() === n.toLowerCase()));
+  const map = new Map(used.map((n, i) => [n.toLowerCase(), PCOL[i % PCOL.length]]));
+  return { col: (r) => map.get((r.topic || '').toLowerCase()) || '#EFEFEF', legend: used.map((n) => [n, map.get(n.toLowerCase())]) };
+}
+const pieceTitle = (r) => `${esc(FORMATS[r.format] || '')} “${esc(r.title)}”`;
+const bullets = (t, max = 5) => { const xs = String(t || '').split(/\n+/).map((x) => x.replace(/^[\s•\-*·]+/, '').trim()).filter(Boolean); return xs.length ? `<ul>${xs.slice(0, max).map((x) => `<li>${esc(x.length > 220 ? x.slice(0, 217) + '…' : x)}</li>`).join('')}${xs.length > max ? '<li class="muted">…</li>' : ''}</ul>` : ''; };
+
+/** Calendario del mes en una diapositiva (estilo "Campaña"): celdas coloreadas por pilar y leyenda arriba a la derecha. */
+function monthGrid(s, rows, ym, pc) {
   const [y, m] = ym.split('-').map(Number); const last = new Date(y, m, 0).getDate(); const first = weekdayOf(`${ym}-01`);
-  const cells = []; for (let i = 0; i < first; i++) cells.push('<div class="pg-c off"></div>');
+  const cells = []; for (let i = 0; i < first; i++) cells.push('<div class="pv-c off"></div>');
   for (let d = 1; d <= last; d++) { const key = `${ym}-${pad(d)}`; const xs = rows.filter((r) => r.planned_date === key);
-    cells.push(`<div class="pg-c"><b>${d}</b>${xs.map((r) => { const a = s.accounts.find((x) => x.id === r.account_id); return `<span style="--fc:${FORMAT_COLOR[r.format] || '#999'}"><i></i>${esc(a?.handle || '')} · ${esc(FORMATS[r.format] || '')}: ${esc(r.title)}</span>`; }).join('')}</div>`); }
-  return `<section class="pr-slide pr-b"><div><p class="pr-kicker">Calendario</p><div class="pg">${WEEKDAYS.map((w) => `<div class="pg-h">${w}</div>`).join('')}${cells.join('')}</div></div></section>`;
+    cells.push(`<div class="pv-c" ${xs.length ? `style="background:${pc.col(xs[0])}"` : ''}><b>${pad(d)}</b>${xs.map((r) => `<span ${xs.length > 1 ? `style="background:${pc.col(r)}"` : ''}>${pieceTitle(r)}</span>`).join('')}</div>`); }
+  const rest = (7 - ((first + last) % 7)) % 7; for (let i = 0; i < rest; i++) cells.push('<div class="pv-c off"></div>');
+  return `<section class="pr-slide pv"><div><div class="pv-head"><h1 class="pv-title">${MONTHS[m - 1].toUpperCase()} ${y}</h1>${pc.legend.length ? `<div class="pv-legend">${pc.legend.map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('')}</div>` : ''}</div>
+    <div class="pv-grid">${WEEKDAYS.map((w) => `<div class="pv-h">${w}</div>`).join('')}${cells.join('')}</div></div></section>`;
+}
+
+/** Una diapositiva por semana: columnas por día con formato, título, línea y la idea en viñetas. */
+function weekSlides(s, rows, ym, pc) {
+  const [y, m] = ym.split('-').map(Number); const last = new Date(y, m, 0).getDate();
+  const weeks = []; let wk = [];
+  for (let d = 1; d <= last; d++) { const key = `${ym}-${pad(d)}`; wk.push(key); if (weekdayOf(key) === 6 || d === last) { weeks.push(wk); wk = []; } }
+  return weeks.map((days, n) => ({ days, n: n + 1 })).filter((w) => w.days.some((k) => rows.some((r) => r.planned_date === k))).map(({ days, n }) => {
+    const cols = days.map((key) => { const xs = rows.filter((r) => r.planned_date === key);
+      return `<div class="pv-day ${xs.length ? '' : 'empty'}" ${xs.length === 1 ? `style="background:${pc.col(xs[0])}"` : ''}><b class="pv-dn">${WEEKDAYS[weekdayOf(key)]} ${pad(+key.slice(8))}</b>${xs.map((r) => { const a = s.accounts.find((x) => x.id === r.account_id);
+        return `<div class="pv-piece" ${xs.length > 1 ? `style="background:${pc.col(r)}"` : ''}><div class="pv-pt">${pieceTitle(r)}</div>${r.topic || a ? `<div class="pv-tag">${esc([r.topic, a?.handle].filter(Boolean).join(' · '))}</div>` : ''}<div class="pv-dash"></div>${bullets(r.script) || '<p class="muted small">Sin idea escrita</p>'}${r.copy ? `<p class="pv-copy"><b>Copy:</b> ${esc(r.copy.length > 160 ? r.copy.slice(0, 157) + '…' : r.copy)}</p>` : ''}</div>`; }).join('')}</div>`; }).join('');
+    return `<section class="pr-slide pv"><div><h1 class="pv-title">SEMANA ${n}</h1><div class="pv-week">${cols}</div></div></section>`;
+  }).join('');
 }
 
 function present(ctx) {
   const s = ctx.state, L = ctx.local;
   const ym = L.plMonth; const [y, m] = ym.split('-').map(Number);
-  const rows = planned(ctx).filter((r) => r.planned_date.startsWith(ym));
+  const rows = planned(ctx).filter((r) => r.planned_date.startsWith(ym)).sort((a, b) => (a.planned_date + (a.planned_time || '')).localeCompare(b.planned_date + (b.planned_time || '')));
   if (!rows.length) { toast('No hay piezas planificadas en este mes'); return; }
   const scope = L.plAcc ? accLabel(s.accounts.find((a) => a.id === L.plAcc)) : L.plUnit ? unitName(s, L.plUnit) : store.user.role === 'creador' ? 'Mis cuentas' : 'Todas las facultades';
-  const dfmt = (d) => { const [yy, mm, dd] = d.split('-').map(Number); return `${WEEKDAYS[weekdayOf(d)]} ${dd} de ${MONTHS[mm - 1]}`; };
-  const cover = `<section class="pr-slide pr-cover"><div><p class="pr-kicker">Universidad UTE · Dirección General de Marketing</p><h1 class="pr-big">PLAN DE CONTENIDOS</h1><h2>${MONTHS[m - 1]} ${y} · ${esc(scope)}${scopeCr(L) && isStaffUser() ? ` · ${esc(crName(s, scopeCr(L)))}` : ''}</h2>
-    <div class="pr-stats"><div><b>${rows.length}</b><span>piezas</span></div>${Object.keys(PLATFORMS).map((p) => [p, rows.filter((r) => r.platform === p).length]).filter(([, n]) => n).map(([p, n]) => `<div><b>${n}</b><span>${PLATFORMS[p]}</span></div>`).join('')}
-    ${Object.keys(FORMATS).map((f) => [f, rows.filter((r) => r.format === f).length]).filter(([, n]) => n).map(([f, n]) => `<div><b>${n}</b><span>${FORMATS[f]}</span></div>`).join('')}</div></div></section>`;
-  const brief = briefOf(s, scopeCr(L), ym); const bs = briefSlides(s, brief, rows);
-  const agenda = monthGrid(s, rows, ym) + `<section class="pr-slide"><div><p class="pr-kicker">Agenda</p><table class="pr-agenda">${rows.map((r) => { const a = s.accounts.find((x) => x.id === r.account_id); return `<tr><td>${dfmt(r.planned_date)}</td><td>${esc(r.planned_time || '')}</td><td><i class="dot" style="background:${PLAT_COLOR[r.platform]}"></i> ${esc(a?.handle || '')}</td><td>${esc(FORMATS[r.format] || '')}</td><td><b>${esc(r.title)}</b></td><td>${esc((STATUS[r.status] || STATUS.idea)[0])}</td></tr>`; }).join('')}</table></div></section>`;
-  const slides = rows.map((r, i) => { const a = s.accounts.find((x) => x.id === r.account_id); const cr = s.creators.find((c) => c.id === r.creator_id);
-    return `<section class="pr-slide"><div class="pr-piece">
-      <div class="pr-meta"><span class="pr-n">${i + 1}/${rows.length}</span><span><i class="dot" style="background:${PLAT_COLOR[r.platform]}"></i> ${esc(PLATFORMS[r.platform] || '')} · ${esc(a?.handle || '')}</span><span class="pr-fmt" style="--fc:${FORMAT_COLOR[r.format] || '#999'}">${esc(FORMATS[r.format] || '')}</span><span>${dfmt(r.planned_date)}${r.planned_time ? ` · ${esc(r.planned_time)}` : ''}</span>${r.topic ? `<span>${esc(r.topic)}</span>` : ''}${r.funnel_stage ? `<span>${esc(FUNNEL[r.funnel_stage])}</span>` : ''}${cr ? `<span>${esc(cr.name)}</span>` : ''}</div>
-      <h1>${esc(r.title)}</h1>
-      <div class="pr-cols">${r.copy ? `<div><h3>Copy</h3><p class="pr-text">${esc(r.copy)}</p></div>` : ''}${r.script ? `<div><h3>Guion</h3><p class="pr-text">${esc(r.script)}</p></div>` : ''}${!r.copy && !r.script ? '<p class="muted">Sin copy ni guion todavía.</p>' : ''}</div></div></section>`; }).join('');
-  const ov = document.createElement('div'); ov.className = 'pr-overlay';
-  ov.innerHTML = `<div class="pr-bar"><b>${esc(scope)} · ${MONTHS[m - 1]} ${y}</b><span style="flex:1"></span><button class="btn sm" data-prp>‹</button><span class="pr-pos"></span><button class="btn sm" data-prn>›</button><button class="btn sm" data-print>Imprimir / PDF</button><button class="btn sm" data-prx>Cerrar</button></div><div class="pr-deck">${cover}${bs.head}${agenda}${slides}${bs.tail}</div>`;
+  const dfmt = (d) => { const [, mm, dd] = d.split('-').map(Number); return `${WEEKDAYS[weekdayOf(d)]} ${dd} de ${MONTHS[mm - 1]}`; };
+  const crN = scopeCr(L) && isStaffUser() ? crName(s, scopeCr(L)) : (s.creators.find((c) => c.id === store.user.creator_id)?.name || '');
+  const brief = briefOf(s, scopeCr(L), ym); const bs = briefSlides(s, brief, rows); const pc = pillarColors(s, rows, brief);
+  const cover = `<section class="pr-slide pv pv-cover"><div><p class="pv-kick">Universidad UTE · Marketing</p><h1 class="pv-title xl">PLAN DE CONTENIDOS</h1><h2 class="pv-sub">${MONTHS[m - 1][0].toUpperCase() + MONTHS[m - 1].slice(1)} ${y} · ${esc(scope)}${crN ? ` · ${esc(crN)}` : ''}</h2>
+    <div class="pv-stats"><div><b>${rows.length}</b><span>piezas</span></div>${Object.keys(FORMATS).map((f) => [f, rows.filter((r) => r.format === f).length]).filter(([, n]) => n).map(([f, n]) => `<div><b>${n}</b><span>${FORMATS[f]}</span></div>`).join('')}</div></div></section>`;
+  const detail = () => rows.map((r, i) => { const a = s.accounts.find((x) => x.id === r.account_id);
+    return `<section class="pr-slide pv"><div class="pr-piece"><div class="pv-meta"><span>${i + 1}/${rows.length}</span><span>${dfmt(r.planned_date)}${r.planned_time ? ` · ${esc(r.planned_time)}` : ''}</span><span>${esc(PLATFORMS[r.platform] || '')} · ${esc(a?.handle || '')}</span>${r.topic ? `<span style="background:${pc.col(r)}">${esc(r.topic)}</span>` : ''}</div>
+      <h1 class="pv-title md">${pieceTitle(r)}</h1><div class="pr-cols">${r.script ? `<div><h3>Idea / guion</h3><p class="pr-text">${esc(r.script)}</p></div>` : ''}${r.copy ? `<div><h3>Copy</h3><p class="pr-text">${esc(r.copy)}</p></div>` : ''}${!r.copy && !r.script ? '<p class="muted">Sin idea ni copy todavía.</p>' : ''}</div></div></section>`; }).join('');
+  const thanks = '<section class="pr-slide pv pv-cover"><div><h1 class="pv-title xl">Muchas gracias.</h1></div></section>';
+  let withDetail = false;
+  const ov = document.createElement('div'); ov.className = 'pr-overlay pv-deck';
+  const build = () => `${cover}${bs.head}${monthGrid(s, rows, ym, pc)}${weekSlides(s, rows, ym, pc)}${withDetail ? detail() : ''}${bs.tail}${thanks}`;
+  ov.innerHTML = `<div class="pr-bar"><b>${esc(scope)} · ${MONTHS[m - 1]} ${y}</b><span style="flex:1"></span><button class="btn sm" data-prd title="Agrega una diapositiva por pieza con la idea y el copy completos">Detalle por pieza: no</button><button class="btn sm" data-prp>‹</button><span class="pr-pos"></span><button class="btn sm" data-prn>›</button><button class="btn sm" data-print>Imprimir / PDF</button><button class="btn sm" data-prx>Cerrar</button></div><div class="pr-deck">${build()}</div>`;
   document.body.appendChild(ov); document.body.classList.add('presenting');
-  const all = [...ov.querySelectorAll('.pr-slide')]; let i = 0;
+  let all = [...ov.querySelectorAll('.pr-slide')]; let i = 0;
   const show = () => { all.forEach((sl, k) => sl.classList.toggle('on', k === i)); ov.querySelector('.pr-pos').textContent = `${i + 1} / ${all.length}`; };
   const close = () => { ov.remove(); document.body.classList.remove('presenting'); document.removeEventListener('keydown', key); };
   const key = (e) => { if (e.key === 'ArrowRight' || e.key === ' ') { i = Math.min(all.length - 1, i + 1); show(); } else if (e.key === 'ArrowLeft') { i = Math.max(0, i - 1); show(); } else if (e.key === 'Escape') close(); };
   document.addEventListener('keydown', key);
+  ov.querySelector('[data-prd]').onclick = (e) => { withDetail = !withDetail; e.target.textContent = `Detalle por pieza: ${withDetail ? 'sí' : 'no'}`; ov.querySelector('.pr-deck').innerHTML = build(); all = [...ov.querySelectorAll('.pr-slide')]; i = Math.min(i, all.length - 1); show(); };
   ov.querySelector('[data-prp]').onclick = () => { i = Math.max(0, i - 1); show(); };
   ov.querySelector('[data-prn]').onclick = () => { i = Math.min(all.length - 1, i + 1); show(); };
   ov.querySelector('[data-prx]').onclick = close;
