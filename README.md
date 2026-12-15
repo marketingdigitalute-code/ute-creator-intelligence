@@ -1,4 +1,6 @@
-# UTE Creator Intelligence
+# ARTI · Marketing UTE
+
+Antes llamado "UTE Creator Intelligence".
 
 Plataforma de Business Intelligence para la Dirección de Marketing de Universidad UTE: mide crecimiento de comunidad, impacto de contenido, creadores, facultades, audiencias y campañas en Instagram, Facebook y TikTok.
 

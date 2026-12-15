@@ -61,7 +61,7 @@ export function exportPDF(report, filename) {
     y += 8;
   }
   const pages = doc.getNumberOfPages();
-  for (let i = 1; i <= pages; i++) { doc.setPage(i); doc.setFontSize(8); doc.setTextColor(119, 116, 111); doc.text(`UTE Creator Intelligence · ${report.footer || ''} · Página ${i} de ${pages}`, M, H - 20); }
+  for (let i = 1; i <= pages; i++) { doc.setPage(i); doc.setFontSize(8); doc.setTextColor(119, 116, 111); doc.text(`ARTI · Marketing UTE · ${report.footer || ''} · Página ${i} de ${pages}`, M, H - 20); }
   doc.save(filename);
   return doc;
 }
