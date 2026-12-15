@@ -1446,5 +1446,9 @@ body.presenting .overlay { z-index: 10001; }
 .pv-accs { font-size: 15px; color: #444; margin: -12px 0 20px; }
 .pv-stats div { position: relative; } .pv-stats .fcode { position: absolute; top: 8px; right: 8px; }
 @media print { .pv-tab td, .pv-tab th, .fcode, .pv-chip, .pl-card { -webkit-print-color-adjust: exact; print-color-adjust: exact; } .pv-deck .pr-slide { page-break-inside: avoid; } }
-.pv-fl .zero { display: none; }
 .qa-chips .pill { display: inline-flex; gap: 5px; align-items: center; } .qa-chips .fcode { min-width: 18px; height: 17px; font-size: 10px; }
+.fl-t { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: #666; margin-right: 4px; }
+.pv-fl { border: 2px solid #111; border-radius: 14px; padding: 8px 14px; background: #fff; }
+.pv-fl .zero { opacity: .55; }
+.pl-invf { margin: 6px 0 2px; font-size: 12px; } .pl-invf .fl-t { display: none; } .pl-invf .zero { display: none; } .pl-invf .fcode { min-width: 18px; height: 17px; font-size: 10px; }
+.pill.p-ok { background: #E3F3EA; color: #2F7D5B; font-weight: 700; }

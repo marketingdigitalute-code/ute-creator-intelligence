@@ -53,3 +53,17 @@ create trigger content_plan_guard before insert or update on content_plan for ea
 -- Inventario de calendarios: quién hizo el último cambio
 alter table content_plan add column if not exists updated_by_name text;
 update content_plan set updated_by_name = created_by_name where updated_by_name is null;
+
+-- Aprobación presencial (dic 2026): varios calendarios por mes y sin devolver a revisión al editar.
+alter table content_plan add column if not exists calendar text not null default '';
+create or replace function public.plan_guard() returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_staff() then
+    if new.status = 'aprobado' and (tg_op = 'INSERT' or old.status is distinct from 'aprobado') then
+      raise exception 'Solo el equipo de marketing puede aprobar una pieza.';
+    end if;
+    if tg_op = 'UPDATE' then new.review_note := old.review_note; new.reviewed_by_name := old.reviewed_by_name; new.reviewed_at := old.reviewed_at; end if;
+  end if;
+  new.updated_at := now();
+  return new;
+end $$;
