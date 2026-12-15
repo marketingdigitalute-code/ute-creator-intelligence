@@ -1,7 +1,7 @@
 // Planificación de contenido: calendario de piezas planeadas (fecha, hora, red, cuenta, formato, copy y guion),
 // horarios sugeridos según el historial de cada cuenta y un modo "Presentar" para mostrar el plan a la facultad.
 // Lo que ve cada creador lo filtra la base (RLS): solo sus cuentas y lo planeado a su nombre.
-// Flujo: Idea / En producción → (creador) Enviar a revisión → (equipo) Aprobar o Pedir cambios → Publicado.
+// Flujo: Idea / En producción → se presenta en la reunión → (equipo) Marcar aprobado → Publicado. La aprobación es presencial.
 // Cumplimiento: cada pieza aprobada con fecha vencida se cruza con las publicaciones reales sincronizadas de su cuenta.
 import { esc, ICONS, modal, toast, confirmBox, PLAT_COLOR, isNum } from '../ui/components.js';
 import { PLATFORMS, FORMATS, FORMAT_COLOR, FORMAT_SHORT, FUNNEL, WEEKDAYS, weekdayOf } from '../core/analytics.js';
@@ -56,9 +56,9 @@ export function bestHours(ctx, accountId, format = null) {
   return { hours: res.slice(0, 3), days: days.slice(0, 2), byFormat: byFmt.length >= 2, n: xs.length };
 }
 
-function planned(ctx) {
+function planned(ctx, allCals = false) {
   const L = ctx.local; const s = ctx.state;
-  return (s.content_plan || []).filter((r) => (!L.plAcc || r.account_id === L.plAcc) && (!L.plUnit || r.unit_id === L.plUnit || s.accounts.find((a) => a.id === r.account_id)?.unit_id === L.plUnit)
+  return (s.content_plan || []).filter((r) => (allCals || L.plCal == null || (r.calendar || '') === L.plCal) && (!L.plAcc || r.account_id === L.plAcc) && (!L.plUnit || r.unit_id === L.plUnit || s.accounts.find((a) => a.id === r.account_id)?.unit_id === L.plUnit)
     && (!L.plCr || r.creator_id === L.plCr) && (!L.plPlat || r.platform === L.plPlat))
     .sort((a, b) => (a.planned_date + (a.planned_time || '99')).localeCompare(b.planned_date + (b.planned_time || '99')));
 }
@@ -77,7 +77,7 @@ export function compliance(s, rows, lastSync = store.lastUpdate?.()) {
   const tm = (x) => (x ? +x.slice(0, 2) * 60 + +x.slice(3, 5) : 720);
   const due = [];
   for (const r of xs) {
-    if (out.has(r.id) || r.status === 'idea') continue;
+    if (out.has(r.id)) continue;
     if (r.planned_date >= t) { out.set(r.id, { k: 'programado' }); continue; }
     due.push(r);
   }
@@ -92,7 +92,6 @@ export function compliance(s, rows, lastSync = store.lastUpdate?.()) {
   }
   for (const r of due) if (!out.has(r.id)) out.set(r.id, { k: lastSync && lastSync.slice(0, 10) <= r.planned_date ? 'sin_datos' : 'no_cumplido' });
   // Si marketing pidió ajustes y el creador no hizo nada, el plan sigue vigente: se evalúa igual y solo se marca que no llegó aprobado.
-  for (const r of due) { const c = out.get(r.id); if (c) c.unapproved = !['aprobado', 'publicado'].includes(r.status); }
   return out;
 }
 
@@ -106,7 +105,7 @@ export function monthStats(s, ym, keep = () => true) {
   const accSet = new Set(rows.map((r) => r.account_id)); const t0 = today();
   const real = (s.posts || []).filter((p) => accSet.has(p.account_id) && p.published_at?.startsWith(ym) && p.published_at < t0);
   const used = new Set([...comp.values()].map((x) => x.post?.id).filter(Boolean));
-  return { ym, planned: rows.filter((r) => r.status !== 'idea').length, n: due.length, ok, late, no, sa: due.filter((r) => comp.get(r.id).unapproved).length,
+  return { ym, planned: rows.length, n: due.length, ok, late, no, sa: due.filter((r) => comp.get(r.id).unapproved).length,
     pct: due.length ? (ok + late) / due.length : null, punt: due.length ? ok / due.length : null, outside: real.filter((p) => !used.has(p.id)).length, comp, rows, due };
 }
 const planMonths = (s, keep = () => true, max = 6) => { const cur = today().slice(0, 7); return [...new Set((s.content_plan || []).filter(keep).map((r) => r.planned_date?.slice(0, 7)).filter((m) => m && m <= cur))].sort().reverse().slice(0, max); };
@@ -116,9 +115,9 @@ const pctT = (v) => (v === null ? '<span class="na">No disponible</span>' : `${M
 function historyTable(s, keep) {
   const ms = planMonths(s, keep).map((m) => monthStats(s, m, keep));
   if (!ms.length) return '<p class="muted small">Todavía no hay meses con plan para comparar.</p>';
-  return `<div class="pl-ctbl-wrap"><table class="tbl pl-ctbl"><thead><tr><th>Mes</th><th>Planificadas</th><th>Vencidas</th><th>A tiempo</th><th>Atrasadas</th><th>No publicadas</th><th>Llegaron sin aprobar</th><th>Fuera del plan</th><th>Cumplimiento</th><th>vs mes anterior</th></tr></thead><tbody>
+  return `<div class="pl-ctbl-wrap"><table class="tbl pl-ctbl"><thead><tr><th>Mes</th><th>Planificadas</th><th>Vencidas</th><th>A tiempo</th><th>Atrasadas</th><th>No publicadas</th><th>Fuera del plan</th><th>Cumplimiento</th><th>vs mes anterior</th></tr></thead><tbody>
     ${ms.map((m, i) => { const prev = ms[i + 1]; const lt = light(m.n, m.pct); const d = prev && m.pct !== null && prev.pct !== null ? Math.round((m.pct - prev.pct) * 100) : null;
-      return `<tr><td>${monthLabel(m.ym)}${m.ym === today().slice(0, 7) ? ' <span class="small muted">(en curso)</span>' : ''}</td><td>${m.planned}</td><td>${m.n}</td><td>${m.ok}</td><td>${m.late}</td><td><b>${m.no}</b></td><td>${m.sa}</td><td>${m.outside}</td><td><b style="color:${lt[1]}">${pctT(m.pct)}</b></td><td>${d === null ? '—' : `<b style="color:${d >= 0 ? '#2F7D5B' : '#C2412D'}">${d > 0 ? '+' : ''}${d} pp</b>`}</td></tr>`; }).join('')}</tbody></table></div>`;
+      return `<tr><td>${monthLabel(m.ym)}${m.ym === today().slice(0, 7) ? ' <span class="small muted">(en curso)</span>' : ''}</td><td>${m.planned}</td><td>${m.n}</td><td>${m.ok}</td><td>${m.late}</td><td><b>${m.no}</b></td><td>${m.outside}</td><td><b style="color:${lt[1]}">${pctT(m.pct)}</b></td><td>${d === null ? '—' : `<b style="color:${d >= 0 ? '#2F7D5B' : '#C2412D'}">${d > 0 ? '+' : ''}${d} pp</b>`}</td></tr>`; }).join('')}</tbody></table></div>`;
 }
 
 /** Apartado del Dashboard: cumplimiento del plan (mes en curso, mes a mes y por creador). */
@@ -126,12 +125,11 @@ export function planDash(ctx) {
   const s = ctx.state; if (!(s.content_plan || []).length) return '';
   const isStaff = isStaffUser(); const ym = today().slice(0, 7);
   const cur = monthStats(s, ym); const prevYm = planMonths(s).find((m) => m < ym); const prev = prevYm ? monthStats(s, prevYm) : null;
-  const pendRev = (s.content_plan || []).filter((r) => r.status === (isStaff ? 'en_revision' : 'cambios')).length;
   const lt = light(cur.n, cur.pct);
   const byCr = isStaff ? [...new Set(cur.due.map((r) => r.creator_id))].map((id) => { const xs = cur.due.filter((r) => r.creator_id === id); const ok = xs.filter((r) => ['cumplido', 'atrasado'].includes(cur.comp.get(r.id).k)).length; const pct = xs.length ? ok / xs.length : null; return { id, n: xs.length, pct, lt: light(xs.length, pct) }; }).sort((a, b) => (a.pct ?? 2) - (b.pct ?? 2)) : [];
   const k = (l, v, c = '', sub = '') => `<div class="pd-k1"><span>${l}</span><b style="${c ? `color:${c}` : ''}">${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
   return `<div class="card dcard pl-dash"><div class="row between"><h3>${isStaff ? 'Mes en curso' : 'Mi plan'} · ${monthLabel(ym)}</h3><a href="#planificacion" class="btn sm" data-goplan="cum">Ver detalle</a></div>
-    <div class="pd-k">${k('Cumplimiento', pctT(cur.pct), lt[1], lt[0])}${k('A tiempo', cur.ok, COMP.cumplido[1])}${k('Atrasadas', cur.late, COMP.atrasado[1])}${k('No publicadas', cur.no, COMP.no_cumplido[1])}${k('Planificadas en el mes', cur.planned)}${k(isStaff ? 'Esperan su aprobación' : 'Con cambios pedidos', pendRev, pendRev ? '#C2412D' : '')}
+    <div class="pd-k">${k('Cumplimiento', pctT(cur.pct), lt[1], lt[0])}${k('A tiempo', cur.ok, COMP.cumplido[1])}${k('Atrasadas', cur.late, COMP.atrasado[1])}${k('No publicadas', cur.no, COMP.no_cumplido[1])}${k('Planificadas en el mes', cur.planned)}
       ${prev ? k(`Mes anterior (${MONTHS[+prevYm.slice(5) - 1]})`, pctT(prev.pct), light(prev.n, prev.pct)[1], `${prev.n} vencidas`) : ''}</div>
     ${byCr.length ? `<div class="pd-cr">${byCr.map((c) => `<span><i class="dot" style="background:${c.lt[1]}"></i>${esc(crName(s, c.id))} <b>${pctT(c.pct)}</b> <small class="muted">(${c.n})</small></span>`).join('')}</div>` : ''}
     <p class="small muted">Se compara lo planificado con lo publicado en cada cuenta. ${cur.n ? '' : 'Este mes todavía no hay piezas vencidas. '}Coincidir no prueba que el plan cause los resultados.</p>
@@ -140,8 +138,7 @@ export function planDash(ctx) {
 
 /** Contador para el menú: el equipo ve lo que espera su aprobación; el creador, lo que le devolvieron con cambios. */
 export function planBadge(st = store.state) {
-  const xs = st.content_plan || [];
-  return isStaffUser() ? xs.filter((r) => r.status === 'en_revision').length : xs.filter((r) => r.status === 'cambios').length;
+  return 0; // La aprobación es presencial: no hay bandeja ni pendientes que contar.
 }
 
 /** Pide un texto (observación). Devuelve null si se cancela. */
@@ -164,34 +161,35 @@ function card(r, s, comp) {
     ${r.planned_time ? `<span class="pl-t">${esc(r.planned_time)}</span>` : ''}<span class="pl-f" style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}">${FORMAT_SHORT[r.format] || '·'}</span><span class="pl-n">${esc(r.title)}</span>${cc && cc[2] ? `<i class="pl-c" style="--cc:${cc[1]}" title="${cc[0]}">${cc[2]}</i>` : `<i class="pl-s" title="${st[0]}"></i>`}</button>`;
 }
 
-const TABS = () => (isStaffUser() ? [['inv', 'Calendarios'], ['cal', 'Calendario'], ['rev', 'Bandeja de aprobación'], ['cum', 'Cumplimiento']] : [['inv', 'Mis calendarios'], ['cal', 'Calendario'], ['rev', 'Mis envíos'], ['cum', 'Mi cumplimiento']]);
+const TABS = () => (isStaffUser() ? [['inv', 'Calendarios'], ['cal', 'Calendario'], ['cum', 'Cumplimiento']] : [['inv', 'Mis calendarios'], ['cal', 'Calendario'], ['cum', 'Mi cumplimiento']]);
+/** Nombre visible de un calendario: el que le puso el creador, o "Calendario de <mes>". */
+const calName = (name, ym) => (name ? name : `Calendario de ${MONTHS[+ym.slice(5, 7) - 1]}`);
 
 export const planView = {
   render(ctx) {
     const s = ctx.state, L = ctx.local;
-    L.plMonth ??= today().slice(0, 7); L.plTab ??= 'inv';
+    L.plMonth ??= today().slice(0, 7); L.plTab ??= 'inv'; if (L.plTab === 'rev') L.plTab = 'inv';
     if (window.__plTab) { L.plTab = window.__plTab; L.plMonth = today().slice(0, 7); delete window.__plTab; }
     const isStaff = isStaffUser();
-    const all = planned(ctx);
-    const badge = { rev: isStaff ? all.filter((r) => r.status === 'en_revision').length : all.filter((r) => r.status === 'cambios').length };
+    const allCals = planned(ctx, true); const all = planned(ctx);
+    const badge = { rev: 0 };
     const accs = myAccounts(ctx);
     const unitsWith = s.units.filter((u) => accs.some((a) => a.unit_id === u.id));
     const crs = isStaff ? s.creators.filter((c) => (s.content_plan || []).some((r) => r.creator_id === c.id) || (s.creator_accounts || []).some((x) => x.creator_id === c.id)) : [];
     const ym = L.plMonth; const [y, m] = ym.split('-').map(Number);
     const monthRows = all.filter((r) => r.planned_date.startsWith(ym));
-    const toSend = monthRows.filter((r) => ['idea', 'borrador', 'cambios'].includes(r.status));
-    const acts = L.plTab === 'inv' ? `<button class="btn primary" id="plNewCal">+ Nuevo calendario</button>` : L.plTab === 'cal' ? `<button class="btn" id="plPresent">${ICONS.play}<span>Presentar</span></button><button class="btn" id="plBrief">${ICONS.flag}<span>Objetivos y pilares</span></button><button class="btn" id="plDoc">${ICONS.file}<span>Documento para aprobar</span></button>
-      ${!isStaff && toSend.length ? `<button class="btn primary" id="plSendAll">Enviar el mes a revisión (${toSend.length})</button>` : ''}<button class="btn ${!isStaff && toSend.length ? '' : 'primary'}" id="plNew">+ Nueva pieza</button>` : '';
-    const sub = isStaff ? 'Revise y apruebe lo que planifica cada creador, y vea si lo aprobado se publicó a tiempo.' : 'Arme su calendario, envíelo a revisión y corrija lo que le pidan. Lo aprobado se compara con lo que realmente publicó.';
+    const acts = L.plTab === 'inv' ? `<button class="btn primary" id="plNewCal">+ Nuevo calendario</button>` : L.plTab === 'cal' ? `<button class="btn primary" id="plPresent">${ICONS.play}<span>Presentar</span></button><button class="btn" id="plBrief">${ICONS.flag}<span>Objetivos y pilares</span></button><button class="btn" id="plDoc">${ICONS.file}<span>Documento</span></button><button class="btn primary" id="plNew">+ Nueva pieza</button>` : '';
+    const sub = isStaff ? 'Vea los calendarios de cada creador, preséntelos en la reunión y márquelos como aprobados. Luego compare lo planificado con lo publicado.' : 'Arme sus calendarios día por día y preséntelos en la reunión con marketing. Lo planificado se compara con lo que realmente publicó.';
     const filters = `<div class="card cal-top pl-top"><div class="cal-row">
         ${!['rev', 'inv'].includes(L.plTab) ? `<div class="row cal-nav"><button class="btn ghost sm" id="plPrev" aria-label="Mes anterior">‹</button><b class="pl-month">${MONTHS[m - 1]} ${y}</b><button class="btn ghost sm" id="plNext" aria-label="Mes siguiente">›</button><button class="btn ghost sm" id="plToday">Hoy</button></div>` : ''}
         <select class="input sm" id="plUnit" aria-label="Facultad"><option value="">${isStaff ? 'Todas las facultades' : 'Todas mis facultades'}</option>${unitsWith.map((u) => `<option value="${esc(u.id)}" ${L.plUnit === u.id ? 'selected' : ''}>${esc(unitName(s, u.id))}</option>`).join('')}</select>
+        ${L.plTab === 'cal' ? (() => { const names = [...new Set(allCals.filter((r) => r.planned_date.startsWith(ym)).map((r) => r.calendar || ''))]; if (L.plCal != null && !names.includes(L.plCal)) names.push(L.plCal); return names.length > 1 || L.plCal ? `<select class="input sm" id="plCal" aria-label="Calendario"><option value="__all" ${L.plCal == null ? 'selected' : ''}>Todos los calendarios del mes</option>${names.map((n) => `<option value="${esc(n)}" ${L.plCal === n ? 'selected' : ''}>${esc(calName(n, ym))}</option>`).join('')}</select>` : ''; })() : ''}
         ${L.plTab === 'cal' ? `<select class="input sm" id="plAcc" aria-label="Cuenta"><option value="">Todas las cuentas</option>${accs.filter((a) => !L.plUnit || a.unit_id === L.plUnit).map((a) => `<option value="${esc(a.id)}" ${L.plAcc === a.id ? 'selected' : ''}>${esc(accLabel(a))}</option>`).join('')}</select>` : ''}
         ${isStaff && crs.length ? `<select class="input sm" id="plCr" aria-label="Creador"><option value="">Todos los creadores</option>${crs.map((c) => `<option value="${esc(c.id)}" ${L.plCr === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>` : ''}
-      </div>${L.plTab === 'cal' ? `<div class="cal-row pl-sum"><span><b>${monthRows.length}</b> piezas en el mes</span>${Object.entries(STATUS).map(([k, [l, c]]) => `<span><i class="dot" style="background:${c}"></i>${l} <b>${monthRows.filter((r) => r.status === k).length}</b></span>`).join('')}</div>` : ''}</div>`;
+      </div>${L.plTab === 'cal' ? `<div class="cal-row pl-sum"><span><b>${monthRows.length}</b> piezas en el mes</span>${Object.entries(STATUS).filter(([k]) => ['idea', 'borrador', 'aprobado', 'publicado'].includes(k) || monthRows.some((r) => r.status === k)).map(([k, [l, c]]) => `<span><i class="dot" style="background:${c}"></i>${l} <b>${monthRows.filter((r) => r.status === k).length}</b></span>`).join('')}</div>` : ''}</div>`;
     const tabs = `<div class="seg pl-tabs" role="tablist">${TABS().map(([k, l]) => `<button class="${L.plTab === k ? 'on' : ''}" data-pltab="${k}" role="tab">${l}${k === 'rev' && badge.rev ? ` <b class="pl-badge">${badge.rev}</b>` : ''}</button>`).join('')}</div>`;
-    const body = L.plTab === 'inv' ? inventoryTab(ctx, all) : L.plTab === 'rev' ? reviewTab(ctx, all) : L.plTab === 'cum' ? complianceTab(ctx, monthRows) : calendarTab(ctx, monthRows, accs);
-    return `${pageHead('Planificación', sub, ctx, acts)}${tabs}${guideHtml(ctx, all)}${!isStaff && badge.rev && L.plTab !== 'rev' ? `<div class="banner alertc pl-banner" data-pltab="rev" role="button" tabindex="0">Tiene <b>${badge.rev}</b> pieza${badge.rev > 1 ? 's' : ''} con cambios pedidos por marketing. <u>Ver y corregir</u></div>` : ''}${filters}${body}`;
+    const body = L.plTab === 'inv' ? inventoryTab(ctx, allCals) : L.plTab === 'cum' ? complianceTab(ctx, monthRows) : calendarTab(ctx, monthRows, accs);
+    return `${pageHead('Planificación', sub, ctx, acts)}${tabs}${guideHtml(ctx, all)}${filters}${body}`;
   },
   after(el, ctx) {
     const L = ctx.local; const s = ctx.state;
@@ -201,6 +199,7 @@ export const planView = {
     el.querySelector('#plToday')?.addEventListener('click', () => { L.plMonth = today().slice(0, 7); ctx.rerender(); });
     el.querySelector('#plUnit')?.addEventListener('change', (e) => { L.plUnit = e.target.value || null; L.plAcc = null; ctx.rerender(); });
     el.querySelector('#plAcc')?.addEventListener('change', (e) => { L.plAcc = e.target.value || null; ctx.rerender(); });
+    el.querySelector('#plCal')?.addEventListener('change', (e) => { L.plCal = e.target.value === '__all' ? null : e.target.value; ctx.rerender(); });
     el.querySelector('#plCr')?.addEventListener('change', (e) => { L.plCr = e.target.value || null; ctx.rerender(); });
     el.querySelector('#plNew')?.addEventListener('click', () => quickAdd(ctx, L.plMonth === today().slice(0, 7) ? today() : `${L.plMonth}-01`));
     el.querySelector('#plNewCal')?.addEventListener('click', () => newCalendar(ctx));
@@ -209,28 +208,34 @@ export const planView = {
     const monthRows = () => planned(ctx).filter((r) => r.planned_date.startsWith(L.plMonth));
     el.querySelector('#plPresent')?.addEventListener('click', () => present(ctx));
     el.querySelector('#plDoc')?.addEventListener('click', () => approvalDoc(ctx, monthRows()));
-    el.querySelector('#plSendAll')?.addEventListener('click', async () => {
-      const xs = monthRows().filter((r) => ['idea', 'borrador', 'cambios'].includes(r.status));
-      const miss = [['idea', 'idea de contenido']].map(([k, l]) => [l, xs.filter((r) => !r[k]).length]).filter(([, n]) => n);
-      const noBrief = !briefOf(ctx.state, scopeCr(L), L.plMonth);
-      if (!(await confirmBox('Enviar a revisión', `Se enviarán <b>${xs.length}</b> piezas de ${MONTHS[+L.plMonth.slice(5) - 1]} al equipo de marketing para que las aprueben o pidan ajustes. Después puede seguir editándolas.${miss.length || noBrief ? `<br><br><b>Antes de enviar, revise:</b><br>${miss.map(([l, n]) => `· ${n} pieza${n > 1 ? 's' : ''} sin ${l}`).join('<br>')}${noBrief ? `${miss.length ? '<br>' : ''}· El mes no tiene objetivos y pilares` : ''}` : ''}`, miss.length || noBrief ? 'Enviar igual' : 'Enviar'))) return;
-      try { await store.reviewPlans(xs.map((r) => r.id), 'enviado'); toast(`${xs.length} piezas enviadas a revisión`); ctx.rerender(); } catch (err) { toast('No se pudo enviar: ' + err.message); }
-    });
     el.addEventListener('click', async (e) => {
       const tb = e.target.closest('[data-pltab]'); if (tb) { L.plTab = tb.dataset.pltab; ctx.rerender(); return; }
       const c = e.target.closest('[data-plan]'); if (c) { const r = (s.content_plan || []).find((x) => x.id === c.dataset.plan); if (r) openEditor(ctx, r); return; }
       const gd = e.target.closest('[data-guide]'); if (gd) { try { localStorage.setItem('uteci:plGuide', gd.dataset.guide); } catch { /* */ } ctx.rerender(); return; }
       const ga = e.target.closest('[data-gact]'); if (ga) { const a = ga.dataset.gact;
         if (a === 'newcal') newCalendar(ctx);
+        else if (a === 'present') present(ctx);
         else if (a === 'brief') { const cr = scopeCr(L); if (isStaffUser() && !cr) { toast('Elija primero un creador'); return; } openBrief(ctx, cr, L.plMonth); }
         else { L.plTab = a; ctx.rerender(); }
         return; }
       const iv = e.target.closest('[data-inv]'); if (iv) {
-        const [cr, ym] = iv.dataset.inv.split('|'); L.plMonth = ym; L.plAcc = null; if (isStaffUser()) L.plCr = cr || null;
-        if (iv.dataset.act === 'open') { L.plTab = 'cal'; ctx.rerender(); }
-        else if (iv.dataset.act === 'doc') approvalDoc(ctx, planned(ctx).filter((r) => r.planned_date.startsWith(ym) && (!isStaffUser() || (r.creator_id || '') === cr)));
-        else if (iv.dataset.act === 'present') present(ctx);
-        else if (iv.dataset.act === 'brief') openBrief(ctx, isStaffUser() ? cr : store.user.creator_id || '', ym);
+        const [cr, ym, cal] = iv.dataset.inv.split('|'); L.plMonth = ym; L.plAcc = null; L.plCal = cal; if (isStaffUser()) L.plCr = cr || null;
+        const xs = planned(ctx).filter((r) => r.planned_date.startsWith(ym) && (!isStaffUser() || (r.creator_id || '') === cr));
+        const act = iv.dataset.act;
+        if (act === 'open') { L.plTab = 'cal'; ctx.rerender(); }
+        else if (act === 'doc') approvalDoc(ctx, xs);
+        else if (act === 'present') present(ctx);
+        else if (act === 'brief') openBrief(ctx, isStaffUser() ? cr : store.user.creator_id || '', ym);
+        else if (act === 'rename') {
+          const nm = await noteBox('Renombrar calendario', 'Ej.: Campaña Enero, Veterinaria, Admisiones. Déjelo vacío para "Calendario de mes".', 'Guardar nombre', false, cal); if (nm === null) return;
+          try { for (const r of xs) await store.savePlan({ id: r.id, calendar: nm.trim().slice(0, 60) }); L.plCal = nm.trim().slice(0, 60); toast('Nombre guardado'); ctx.rerender(); } catch (err) { toast('No se pudo renombrar: ' + err.message); }
+        } else if (act === 'approve') {
+          if (!(await confirmBox('Marcar aprobado', `Se registra que <b>${esc(calName(cal, ym))}</b> (${xs.length} piezas) se aprobó en la reunión. El creador lo verá como aprobado.`, 'Marcar aprobado'))) return;
+          try { await store.reviewPlans(xs.map((r) => r.id), 'aprobado', 'Aprobado en reunión'); toast('Calendario aprobado'); ctx.rerender(); } catch (err) { toast('No se pudo: ' + err.message); }
+        } else if (act === 'del') {
+          if (!(await confirmBox('Eliminar calendario', `Se eliminarán las <b>${xs.length}</b> piezas de "${esc(calName(cal, ym))}". No afecta publicaciones ni métricas, pero no se puede deshacer.`, 'Eliminar', true))) return;
+          try { for (const r of xs) await store.deletePlan(r.id); L.plCal = null; toast('Calendario eliminado'); ctx.rerender(); } catch (err) { toast('No se pudo eliminar: ' + err.message); }
+        }
         return;
       }
       const g = e.target.closest('[data-group]'); if (g) {
@@ -260,18 +265,16 @@ function guideHtml(ctx, all) {
     steps = [
       ['Crear el calendario del mes', rows.length > 0 || hasB, 'newcal'],
       ['Tocar cada día y escribir qué se publica', rows.length > 0, 'cal'],
-      ['Enviar a revisión', rows.length > 0 && !rows.some((r) => ['idea', 'borrador'].includes(r.status)), 'cal'],
-      ['Corregir si piden ajustes', rows.length > 0 && rows.every((r) => ['aprobado', 'publicado'].includes(r.status)), 'rev'],
+      ['Presentarlo en la reunión con marketing', rows.length > 0 && rows.every((r) => ['aprobado', 'publicado'].includes(r.status)), 'present'],
       ['Publicar y ver mi cumplimiento', false, 'cum'],
     ];
     steps.ym = ym;
   } else {
-    const pend = all.filter((r) => r.status === 'en_revision').length;
-    steps = [[`Revisar la bandeja${pend ? ` (${pend} pendiente${pend > 1 ? 's' : ''})` : ''}`, pend === 0, 'rev'], ['Aprobar o pedir ajustes pieza por pieza', pend === 0, 'rev'], ['Ver cumplimiento por creador y mes', false, 'cum']];
+    steps = [['Abrir los calendarios de cada creador', false, 'inv'], ['Presentarlos en la reunión y marcar aprobado', false, 'inv'], ['Ver cumplimiento por creador y mes', false, 'cum']];
   }
   const cur = steps.findIndex(([, done]) => !done);
   return `<div class="pl-guide keep"><div class="pl-gsteps">${steps.map(([l, done, act], i) => `<button class="pl-gs ${done ? 'done' : ''} ${i === cur ? 'now' : ''}" data-gact="${act}"><i>${done ? '✓' : i + 1}</i><span>${l}</span></button>`).join('<span class="pl-garrow">›</span>')}</div>
-    <button class="btn ghost sm" data-guide="off" title="Ocultar la guía">Ocultar</button></div>${!isStaff && steps.ym ? `<p class="small muted keep pl-gnote">Guía de ${monthLabel(steps.ym)}. Todo se puede editar después: una pieza enviada se puede seguir editando o retirar de revisión; si marketing pide ajustes y usted no los hace, el plan sigue igual.</p>` : ''}`;
+    <button class="btn ghost sm" data-guide="off" title="Ocultar la guía">Ocultar</button></div>${!isStaff && steps.ym ? `<p class="small muted keep pl-gnote">Guía de ${monthLabel(steps.ym)}. Todo se puede editar después. La aprobación se hace en la reunión: use Presentar para mostrarlo.</p>` : ''}`;
 }
 
 /** Último cambio de un conjunto de piezas: lo más reciente entre ediciones guardadas y eventos de revisión. */
@@ -288,27 +291,27 @@ function lastTouch(s, rows) {
 function inventoryTab(ctx, all) {
   const s = ctx.state; const isStaff = isStaffUser(); const curYm = today().slice(0, 7);
   const g = new Map();
-  for (const r of all) { const k = `${isStaff ? r.creator_id || '' : ''}|${r.planned_date.slice(0, 7)}`; if (!g.has(k)) g.set(k, []); g.get(k).push(r); }
-  const cals = [...g.entries()].map(([k, xs]) => { const [cr, ym] = k.split('|'); return { k, cr, ym, xs, lt: lastTouch(s, xs) }; })
+  for (const r of all) { const k = `${isStaff ? r.creator_id || '' : ''}|${r.planned_date.slice(0, 7)}|${r.calendar || ''}`; if (!g.has(k)) g.set(k, []); g.get(k).push(r); }
+  const cals = [...g.entries()].map(([k, xs]) => { const [cr, ym, cal] = k.split('|'); return { k, cr, ym, cal, xs, lt: lastTouch(s, xs) }; })
     .sort((a, b) => b.ym.localeCompare(a.ym) || (b.lt?.at || '').localeCompare(a.lt?.at || ''));
-  if (!cals.length) return `<div class="card dcard pl-empty keep"><h3>${isStaff ? 'Todavía no hay calendarios' : 'Todavía no tiene calendarios'}</h3><p class="muted">${isStaff ? 'Cuando un creador planifique un mes aparecerá aquí, con su estado y la última modificación.' : 'Cree su primer calendario: elija el mes y vaya agregando cada publicación en su día, con copy, guion, hora y tipo.'}</p><button class="btn primary" id="plNewCal2">+ Nuevo calendario</button></div>`;
+  if (!cals.length) return `<div class="card dcard pl-empty keep"><h3>${isStaff ? 'Todavía no hay calendarios' : 'Todavía no tiene calendarios'}</h3><p class="muted">${isStaff ? 'Cuando un creador planifique un mes aparecerá aquí, con su estado y la última modificación.' : 'Cree su primer calendario: elija el mes, póngale un nombre si quiere y toque cada día para agregar lo que va a publicar.'}</p><button class="btn primary" id="plNewCal2">+ Nuevo calendario</button></div>`;
   return `<div class="pl-inv">${cals.map((c) => {
     const n = c.xs.length; const sts = Object.keys(STATUS).map((k) => [k, c.xs.filter((r) => r.status === k).length]).filter(([, v]) => v);
-    const keep = (r) => (!isStaff || (r.creator_id || '') === c.cr);
+    const keep = (r) => (!isStaff || (r.creator_id || '') === c.cr) && (r.calendar || '') === c.cal;
     const ms = c.ym <= curYm ? monthStats(s, c.ym, keep) : null; const lt = ms && ms.n ? light(ms.n, ms.pct) : null;
     const accs = [...new Set(c.xs.map((r) => s.accounts.find((a) => a.id === r.account_id)?.handle).filter(Boolean))];
     const units = [...new Set(c.xs.map((r) => unitName(s, r.unit_id || s.accounts.find((a) => a.id === r.account_id)?.unit_id)).filter(Boolean))];
     const tag = c.ym === curYm ? '<span class="pill p-hi">En curso</span>' : c.ym > curYm ? '<span class="pill">Próximo</span>' : '<span class="pill p-lo">Cerrado</span>';
-    const pend = c.xs.filter((r) => r.status === (isStaff ? 'en_revision' : 'cambios')).length;
+    const ok = c.xs.every((r) => ['aprobado', 'publicado'].includes(r.status));
     return `<div class="card pl-invc">
-      <div class="pl-invh"><div><b class="pl-invm">${monthLabel(c.ym)}</b> ${tag}${isStaff ? `<div class="pl-invcr">${esc(crName(s, c.cr))}</div>` : ''}</div>
+      <div class="pl-invh"><div><b class="pl-invm">${esc(calName(c.cal, c.ym))}</b> ${tag}${ok ? ' <span class="pill p-ok">✓ Aprobado</span>' : ''}<div class="small muted">${monthLabel(c.ym)}</div>${isStaff ? `<div class="pl-invcr">${esc(crName(s, c.cr))}</div>` : ''}</div>
         ${lt ? `<div class="pl-invp" style="color:${lt[1]}" title="Cumplimiento: ${lt[0]}"><b>${pctT(ms.pct)}</b><small>cumplido</small></div>` : ''}</div>
       <div class="small muted">${esc(units.join(', '))}${accs.length ? ` · ${esc(accs.join(', '))}` : ''}</div>
       <div class="pl-bar" title="${sts.map(([k, v]) => `${STATUS[k][0]}: ${v}`).join(' · ')}">${sts.map(([k, v]) => `<i style="flex:${v};background:${STATUS[k][1]}"></i>`).join('')}</div>
       <div class="pl-invs"><span><b>${n}</b> pieza${n > 1 ? 's' : ''}</span>${sts.map(([k, v]) => `<span><i class="dot" style="background:${STATUS[k][1]}"></i>${STATUS[k][0]} ${v}</span>`).join('')}</div>
-      ${pend ? `<div class="pl-invw">${pend} ${pend > 1 ? 'piezas' : 'pieza'} ${isStaff ? (pend > 1 ? 'esperan su aprobación' : 'espera su aprobación') : 'con cambios pedidos'}</div>` : ''}
+      ${fmtLegend(c.xs, 'pl-invf')}
       <div class="pl-invl">Última modificación: <b>${c.lt ? when(c.lt.at) : '—'}</b>${c.lt?.by ? ` por ${esc(c.lt.by)}` : ''}</div>
-      <div class="row pl-inva"><button class="btn primary sm" data-inv="${esc(c.k)}" data-act="open">${isStaff ? 'Abrir' : 'Abrir y editar'}</button><button class="btn sm" data-inv="${esc(c.k)}" data-act="brief">${briefOf(s, isStaff ? c.cr : store.user.creator_id, c.ym) ? '✓ ' : ''}Objetivos y pilares</button><button class="btn sm" data-inv="${esc(c.k)}" data-act="present">Presentar</button><button class="btn sm" data-inv="${esc(c.k)}" data-act="doc">Documento</button></div>
+      <div class="row pl-inva"><button class="btn primary sm" data-inv="${esc(c.k)}" data-act="open">Abrir y editar</button><button class="btn sm" data-inv="${esc(c.k)}" data-act="present">${ICONS.play}<span>Presentar</span></button><button class="btn sm" data-inv="${esc(c.k)}" data-act="rename">Renombrar</button><button class="btn sm" data-inv="${esc(c.k)}" data-act="doc">Documento</button>${isStaff && !ok ? `<button class="btn sm" data-inv="${esc(c.k)}" data-act="approve" title="Registra que se aprobó en la reunión">✓ Marcar aprobado</button>` : ''}<button class="btn ghost sm danger" data-inv="${esc(c.k)}" data-act="del">Eliminar</button></div>
     </div>`; }).join('')}</div>`;
 }
 
@@ -318,15 +321,16 @@ function newCalendar(ctx) {
   const d = new Date(); const nx = new Date(d.getFullYear(), d.getMonth() + 1, 1); const def = `${nx.getFullYear()}-${pad(nx.getMonth() + 1)}`;
   const crs = isStaff ? s.creators.filter((c) => (s.creator_accounts || []).some((x) => x.creator_id === c.id) || (s.content_plan || []).some((r) => r.creator_id === c.id)) : [];
   const m = modal(`<div class="modal-head"><h2>Nuevo calendario</h2><button class="btn ghost" data-close aria-label="Cerrar">${ICONS.x}</button></div>
-    <div class="pl-form" style="grid-template-columns:1fr 1fr"><label>Mes <input class="input" type="month" id="ncM" value="${def}"></label>
+    <div class="pl-form" style="grid-template-columns:1fr 1fr"><label class="pl-wide">Nombre <span class="muted small">(opcional)</span><input class="input" id="ncN" maxlength="60" placeholder="Ej.: Campaña Enero, Veterinaria, Admisiones"></label><label>Mes <input class="input" type="month" id="ncM" value="${def}"></label>
     ${isStaff ? `<label>Creador <select class="input" id="ncC"><option value="">Sin asignar</option>${(crs.length ? crs : s.creators).map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>` : ''}</div>
-    <p class="small muted keep">Se abre el calendario del mes. Luego toque cada día para agregar lo que va a publicar (puede poner varias piezas el mismo día). Si ya existe, se abre el existente.</p>
+    <p class="small muted keep">Puede tener varios calendarios en el mismo mes (por campaña, por cuenta…). Luego toque cada día para agregar lo que va a publicar. Si ya existe uno con ese nombre y mes, se abre ese.</p>
     <div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="ncOk">Abrir calendario</button></div>`);
   m.el.querySelector('#ncOk').onclick = () => {
     const ym = m.el.querySelector('#ncM').value; if (!/^\d{4}-\d{2}$/.test(ym)) { toast('Elija un mes'); return; }
     const cr = isStaff ? m.el.querySelector('#ncC').value : (store.user.creator_id || '');
-    const exists = (s.content_plan || []).some((r) => r.planned_date.startsWith(ym) && (!isStaff || (r.creator_id || '') === cr));
-    m.close(); L.plMonth = ym; L.plTab = 'cal'; L.plAcc = null; if (isStaff) L.plCr = cr || null; ctx.rerender();
+    const nm = m.el.querySelector('#ncN').value.trim().slice(0, 60);
+    const exists = (s.content_plan || []).some((r) => r.planned_date.startsWith(ym) && (r.calendar || '') === nm && (!isStaff || (r.creator_id || '') === cr));
+    m.close(); L.plMonth = ym; L.plTab = 'cal'; L.plAcc = null; L.plCal = nm; if (isStaff) L.plCr = cr || null; ctx.rerender();
     toast(exists ? 'Ese calendario ya existía: se abrió para editar' : 'Toque un día del calendario para agregar su primera pieza');
   };
 }
@@ -355,7 +359,7 @@ function calendarTab(ctx, rows, accs) {
 /** Leyenda de formatos: código + color, con cuántas piezas hay de cada uno. */
 const FMT_ORDER = ['reel', 'carrusel', 'imagen', 'historia', 'video', 'tiktok', 'otro'];
 function fmtLegend(rows, cls = '') {
-  return `<div class="fmt-legend ${cls}">${FMT_ORDER.map((f) => { const n = rows.filter((r) => r.format === f).length; return `<span class="${n ? '' : 'zero'}"><b class="fcode" style="--fc:${FORMAT_COLOR[f]}">${FORMAT_SHORT[f]}</b>${FORMATS[f]}${n ? ` <em>${n}</em>` : ''}</span>`; }).join('')}</div>`;
+  return `<div class="fmt-legend ${cls}"><b class="fl-t">Códigos de formato</b>${FMT_ORDER.map((f) => { const n = rows.filter((r) => r.format === f).length; return `<span class="${n ? '' : 'zero'}"><b class="fcode" style="--fc:${FORMAT_COLOR[f]}">${FORMAT_SHORT[f]}</b>${FORMATS[f]}${n ? ` <em>${n}</em>` : ''}</span>`; }).join('')}</div>`;
 }
 const fcode = (f) => `<b class="fcode" style="--fc:${FORMAT_COLOR[f] || '#9A948A'}">${FORMAT_SHORT[f] || '·'}</b>`;
 
@@ -404,8 +408,8 @@ function complianceTab(ctx, rows) {
   const pctTxt = (v) => (v === null ? '<span class="na">No disponible</span>' : `${Math.round(v * 100)}%`);
   const table = (title, keyOf, nameOf) => { const g = new Map(); for (const r of due) { const k = keyOf(r) || ''; if (!g.has(k)) g.set(k, []); g.get(k).push(r); }
     const lines = [...g.entries()].map(([k, xs]) => ({ k, st: stat(xs) })).sort((a, b) => (a.st.pct ?? 2) - (b.st.pct ?? 2));
-    return `<div class="card dcard"><h3>${title}</h3>${lines.length ? `<div class="pl-ctbl-wrap"><table class="tbl pl-ctbl"><thead><tr><th></th><th>Vencidas</th><th>A tiempo</th><th>Atrasadas</th><th>No publicadas</th><th>Sin aprobar</th><th>Cumplimiento</th></tr></thead><tbody>
-      ${lines.map(({ k, st }) => `<tr><td><i class="dot" style="background:${st.light[1]}" title="${st.light[0]}"></i> ${esc(nameOf(k))}</td><td>${st.n}</td><td>${st.ok}</td><td>${st.late}</td><td><b>${st.no}</b></td><td>${st.sa}</td><td><b style="color:${st.light[1]}">${pctTxt(st.pct)}</b> <span class="small muted">${st.light[0]}</span></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted small">Sin piezas vencidas en este mes.</p>'}</div>`; };
+    return `<div class="card dcard"><h3>${title}</h3>${lines.length ? `<div class="pl-ctbl-wrap"><table class="tbl pl-ctbl"><thead><tr><th></th><th>Vencidas</th><th>A tiempo</th><th>Atrasadas</th><th>No publicadas</th><th>Cumplimiento</th></tr></thead><tbody>
+      ${lines.map(({ k, st }) => `<tr><td><i class="dot" style="background:${st.light[1]}" title="${st.light[0]}"></i> ${esc(nameOf(k))}</td><td>${st.n}</td><td>${st.ok}</td><td>${st.late}</td><td><b>${st.no}</b></td><td><b style="color:${st.light[1]}">${pctTxt(st.pct)}</b> <span class="small muted">${st.light[0]}</span></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted small">Sin piezas vencidas en este mes.</p>'}</div>`; };
   // Por tipo de contenido: lo aprobado y vencido frente a lo realmente publicado en las cuentas con plan.
   const accSet = new Set(rows.map((r) => r.account_id)); const t0 = today();
   const real = (s.posts || []).filter((p) => accSet.has(p.account_id) && p.published_at.startsWith(L.plMonth) && p.published_at < t0);
@@ -421,7 +425,7 @@ function complianceTab(ctx, rows) {
   const fails = due.filter((r) => ['no_cumplido', 'atrasado'].includes(comp.get(r.id).k)).sort((a, b) => a.planned_date.localeCompare(b.planned_date));
   const pend = rows.filter((r) => comp.get(r.id)?.k === 'sin_datos').length;
   const ym = L.plMonth;
-  return `<div class="kpis pl-kpis">${[['Piezas vencidas', T.n, ''], ['Publicadas a tiempo', T.ok, COMP.cumplido[1]], ['Atrasadas', T.late, COMP.atrasado[1]], ['No publicadas', T.no, COMP.no_cumplido[1]], ['Llegaron sin aprobar', T.sa, COMP.sin_aprobar[1]]].map(([l, v, c]) => `<div class="card kpi"><div class="kpi-l">${l}</div><div class="kpi-v" style="${c ? `color:${c}` : ''}">${v}</div></div>`).join('')}
+  return `<div class="kpis pl-kpis">${[['Piezas vencidas', T.n, ''], ['Publicadas a tiempo', T.ok, COMP.cumplido[1]], ['Atrasadas', T.late, COMP.atrasado[1]], ['No publicadas', T.no, COMP.no_cumplido[1]]].map(([l, v, c]) => `<div class="card kpi"><div class="kpi-l">${l}</div><div class="kpi-v" style="${c ? `color:${c}` : ''}">${v}</div></div>`).join('')}
     <div class="card kpi"><div class="kpi-l">Cumplimiento</div><div class="kpi-v" style="color:${T.light[1]}">${pctTxt(T.pct)}</div><div class="small muted">Puntualidad ${pctTxt(T.punt)}</div></div></div>
     ${T.n === 0 ? `<div class="card dcard"><p class="muted">En ${monthLabel(ym)} no hay piezas con fecha vencida que estuvieran planificadas (las ideas no cuentan como compromiso).</p></div>` : ''}
     ${isStaff ? `<div class="pl-stack">${table('Por creador', (r) => r.creator_id, (k) => crName(s, k))}${table('Por facultad', (r) => r.unit_id || s.accounts.find((a) => a.id === r.account_id)?.unit_id, (k) => unitName(s, k) || 'Sin facultad')}</div>` : ''}
@@ -430,7 +434,7 @@ function complianceTab(ctx, rows) {
     <div class="card dcard" style="margin-top:14px"><h3>Lo que no se cumplió <span class="muted">(${fails.length})</span></h3>
       ${fails.map((r) => { const c = comp.get(r.id); const cc = COMP[c.k];
         return pieceRow(s, r, `<span class="pl-cs" style="--cc:${cc[1]}">${cc[0]}${c.k === 'atrasado' ? ` · ${c.late} día${c.late > 1 ? 's' : ''} tarde` : ''}${c.fmtOk === false ? ` · salió como ${esc(FORMATS[c.post.format] || c.post.format)}` : ''}</span>${isStaff ? `<span class="small muted">${esc(crName(s, r.creator_id))}</span>` : ''}${c.post?.url && /^https?:\/\//.test(c.post.url) ? `<a href="${esc(c.post.url)}" target="_blank" rel="noopener" class="small">ver post ↗</a>` : ''}`); }).join('') || '<p class="muted small">Todo lo vencido se publicó a tiempo.</p>'}</div>
-    <p class="small muted">Cómo se calcula: cada pieza con fecha pasada se busca entre las publicaciones sincronizadas de la misma cuenta. Cuenta todo lo planificado con fecha (las ideas no): si marketing pidió ajustes y no se hicieron, el plan sigue vigente y se evalúa igual; "llegaron sin aprobar" solo lo señala. A tiempo = publicada el día planeado o un día antes; atrasada = de 1 a 7 días después; no publicada = nada en esa ventana. Si se publicó en otra cuenta o fuera de la ventana, no se detecta.${pend ? ` ${pend} pieza${pend > 1 ? 's' : ''} de ayer u hoy esperan la próxima sincronización.` : ''}</p>`;
+    <p class="small muted">Cómo se calcula: cada pieza con fecha pasada se busca entre las publicaciones sincronizadas de la misma cuenta. Cuenta todo lo planificado con fecha en el calendario. A tiempo = publicada el día planeado o un día antes; atrasada = de 1 a 7 días después; no publicada = nada en esa ventana. Si se publicó en otra cuenta o fuera de la ventana, no se detecta.${pend ? ` ${pend} pieza${pend > 1 ? 's' : ''} de ayer u hoy esperan la próxima sincronización.` : ''}</p>`;
 }
 
 /** Formulario de una pieza, con el flujo de revisión según el rol. */
@@ -470,7 +474,7 @@ function quickAdd(ctx, date, extra = {}) {
     const row = () => {
       const acc = s.accounts.find((a) => a.id === (f.account_id ? f.account_id.value : f0.account_id));
       return { title: f.title.value.trim(), topic: f.topic.value.trim() || null, objective: f.objective.value.trim() || null, idea: f.idea.value.trim() || null, script: f.script.value.trim() || null, copy: f.copy.value.trim() || null, format: f0.format, planned_date: date, planned_time: null,
-        account_id: acc?.id || '', platform: acc?.platform || '', unit_id: acc?.unit_id || null, status: 'idea', creator_id: cr || null };
+        account_id: acc?.id || '', platform: acc?.platform || '', unit_id: acc?.unit_id || null, status: 'idea', creator_id: cr || null, calendar: L.plCal || '' };
     };
     const save = async () => {
       if (!f.reportValidity()) return null;
@@ -493,8 +497,8 @@ function openEditor(ctx, r0) {
   const orig = { ...r };
   if (!r.platform && r.account_id) r.platform = s.accounts.find((a) => a.id === r.account_id)?.platform || '';
   const isStaff = isStaffUser();
-  const locked = !isStaff && ['aprobado', 'publicado'].includes(orig.status);
-  const stOpts = isStaff ? Object.keys(STATUS) : [...new Set(['idea', 'borrador', orig.status])];
+  const locked = false; // La aprobación es presencial: editar una pieza aprobada no la devuelve a ninguna bandeja.
+  const stOpts = isStaff ? [...new Set(['idea', 'borrador', 'aprobado', 'publicado', orig.status])] : [...new Set(['idea', 'borrador', orig.status])];
   let dirty = false;
   const m = modal('', { wide: true, guard: () => !dirty || confirm('Tiene cambios sin guardar en esta pieza. ¿Salir sin guardar?') });
   m.el.addEventListener('input', (e) => { if (e.target.closest('#plForm')) dirty = true; });
@@ -505,7 +509,7 @@ function openEditor(ctx, r0) {
     const b = a ? bestHours(ctx, a.id, r.format) : null;
     const max = COPY_MAX[r.platform] || 2200;
     const st = STATUS[orig.status] || STATUS.idea;
-    const send = !isStaff && ['idea', 'borrador', 'cambios'].includes(orig.status);
+    const send = false;
     const cc = comp && COMP[comp.k];
     m.el.innerHTML = `<div class="modal-head"><h2>${isNew ? 'Nueva pieza' : 'Editar pieza'} ${!isNew ? `<span class="pl-st" style="--sc:${st[1]}">${st[0]}</span>` : ''}</h2><button class="btn ghost" data-close aria-label="Cerrar">${ICONS.x}</button></div>
     ${!isNew ? (() => { const lt = lastTouch(s, [orig]); return lt ? `<p class="small muted pl-lastmod">Última modificación: ${when(lt.at)}${lt.by ? ` por ${esc(lt.by)}` : ''}${orig.created_by_name ? ` · creada por ${esc(orig.created_by_name)}` : ''}</p>` : ''; })() : ''}
@@ -521,7 +525,7 @@ function openEditor(ctx, r0) {
       <label>Tipo de contenido <select class="input" name="format">${Object.entries(FORMATS).map(([k, l]) => `<option value="${k}" ${r.format === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label>Pilar / tema <input class="input" name="topic" list="plTopics" maxlength="60" value="${esc(r.topic || '')}" placeholder="Elegir o escribir…"><datalist id="plTopics">${topicsOf(s).map((t) => `<option value="${esc(t)}">`).join('')}</datalist>${(() => { const bp = (briefOf(s, r.creator_id || store.user.creator_id || '', (r.planned_date || '').slice(0, 7))?.pillars || PILLARS_DEFAULT).map((p) => p.name); return `<span class="pl-hint">${bp.map((n) => `<button type="button" class="pill ${r.topic === n ? 'p-hi' : ''}" data-pillar="${esc(n)}">${esc(n)}</button>`).join(' ')}</span>`; })()}</label>
       <label>Etapa del embudo <select class="input" name="funnel_stage"><option value="">Sin definir</option>${Object.entries(FUNNEL).map(([k, l]) => `<option value="${k}" ${r.funnel_stage === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <label>Estado <select class="input" name="status" ${!isStaff && !['idea', 'borrador'].includes(orig.status) ? 'disabled' : ''}>${stOpts.map((k) => `<option value="${k}" ${r.status === k ? 'selected' : ''}>${STATUS[k][0]}</option>`).join('')}</select><span class="pl-hint">${!isStaff ? 'Idea = aún sin desarrollar · En producción = la está preparando. La aprobación la da marketing.' : 'Idea y En producción son del creador; En revisión, Cambios y Aprobado, del flujo de aprobación.'}</span></label>
+      <label>Estado <select class="input" name="status" ${!isStaff && !['idea', 'borrador'].includes(orig.status) ? 'disabled' : ''}>${stOpts.map((k) => `<option value="${k}" ${r.status === k ? 'selected' : ''}>${STATUS[k][0]}</option>`).join('')}</select><span class="pl-hint">${!isStaff ? 'Idea = aún sin desarrollar · En producción = la está preparando. Marketing la marca aprobada después de la reunión.' : 'Aprobado = se aprobó en la reunión con el creador.'}</span></label>
       ${isStaff ? `<label>Creador <select class="input" name="creator_id"><option value="">Sin asignar</option>${s.creators.map((c) => `<option value="${esc(c.id)}" ${r.creator_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}
       <label class="pl-wide">Objetivo <input class="input" name="objective" maxlength="160" value="${esc(r.objective || '')}" placeholder="Ej.: Informar y generar guardados"></label>
       <label class="pl-wide">Idea de contenido <textarea class="input" name="idea" rows="3" placeholder="De qué trata la pieza.">${esc(r.idea || '')}</textarea></label>
@@ -530,9 +534,7 @@ function openEditor(ctx, r0) {
         <span class="pl-hint"><button type="button" class="btn ghost sm" id="plTpl">Insertar plantilla de guion</button></span></label>
       ${!isNew && history(s, orig.id).length ? `<div class="pl-wide"><div class="small muted" style="font-weight:600">Historial</div>${histHtml(s, orig.id)}</div>` : ''}
       <div class="pl-wide row pl-actions pl-sticky">${!isNew ? '<button type="button" class="btn ghost danger" id="plDel">Eliminar</button>' : ''}<span style="flex:1"></span><button type="button" class="btn" data-close>Cancelar</button>
-        ${isStaff && orig.status === 'en_revision' ? '<button type="button" class="btn" id="plAskChg">Pedir cambios</button><button type="button" class="btn primary" id="plApprove">Aprobar</button>' : ''}
-        <button class="btn ${send || (isStaff && orig.status === 'en_revision') ? '' : 'primary'}" type="submit">Guardar</button>
-        ${!isStaff && orig.status === 'en_revision' ? '<button type="button" class="btn" id="plWithdraw" title="Vuelve a En producción para seguir trabajándola">Retirar de revisión</button>' : ''}
+        <button class="btn primary" type="submit">Guardar</button>
         ${send ? `<button type="button" class="btn primary" id="plSend">${orig.status === 'cambios' ? 'Guardar y reenviar a revisión' : 'Guardar y enviar a revisión'}</button>` : ''}</div>
     </form>`;
     const f = m.el.querySelector('#plForm');
@@ -553,7 +555,7 @@ function openEditor(ctx, r0) {
       const acc = s.accounts.find((x) => x.id === r.account_id);
       if (!acc) { toast('Elija una cuenta'); return null; }
       const row = { id: r.id, title: r.title.trim(), topic: (r.topic || '').trim() || null, account_id: acc.id, platform: acc.platform, unit_id: acc.unit_id || null, format: r.format || null, planned_date: r.planned_date, planned_time: r.planned_time || null,
-        funnel_stage: r.funnel_stage || null, status: (f.status.disabled ? orig.status : r.status) || 'idea', copy: r.copy || null, script: r.script || null, objective: (r.objective || '').trim() || null, idea: (r.idea || '').trim() || null, creator_id: (isStaff ? r.creator_id : (orig.creator_id || store.user.creator_id)) || null };
+        funnel_stage: r.funnel_stage || null, status: (f.status.disabled ? orig.status : r.status) || 'idea', copy: r.copy || null, script: r.script || null, objective: (r.objective || '').trim() || null, idea: (r.idea || '').trim() || null, creator_id: (isStaff ? r.creator_id : (orig.creator_id || store.user.creator_id)) || null, calendar: r.calendar ?? (L.plCal || '') };
       const changed = !isNew && CONTENT.filter((k) => String(row[k] ?? '') !== String(orig[k] ?? ''));
       if (locked && changed.length) { row.status = 'en_revision'; row.submitted_at = new Date().toISOString(); }
       if (!row.id) delete row.id;
@@ -776,10 +778,11 @@ function present(ctx) {
   const crIds = [...new Set(rows.map((r) => r.creator_id).filter(Boolean))];
   const crN = scopeCr(L) && isStaffUser() ? crName(s, scopeCr(L)) : !isStaffUser() ? (s.creators.find((c) => c.id === store.user.creator_id)?.name || store.user.name || '') : crIds.map((id) => crName(s, id)).join(', ');
   const mLabel = `${MONTHS[m - 1][0].toUpperCase() + MONTHS[m - 1].slice(1)} ${y}`;
-  const headFor = (t, sub) => slideHead(t, sub, crN);
+  const calT = L.plCal != null ? calName(L.plCal, ym) : '';
+  const headFor = (t, sub) => slideHead(t, `${calT ? `${esc(calT)} · ` : ''}${sub}`, crN);
   const brief = briefOf(s, scopeCr(L), ym); const bs = briefSlides(s, brief, rows);
   const accN = [...new Set(rows.map((r) => s.accounts.find((a) => a.id === r.account_id)?.handle).filter(Boolean))];
-  const cover = `<section class="pr-slide pv pv-cover"><div><img class="pv-logo" src="${LOGO}" alt="Universidad UTE"><h1 class="pv-title xl">PLAN DE CONTENIDOS</h1><h2 class="pv-sub">${mLabel}${crN ? ` · ${esc(crN)}` : ''}</h2>
+  const cover = `<section class="pr-slide pv pv-cover"><div><img class="pv-logo" src="${LOGO}" alt="Universidad UTE"><h1 class="pv-title xl">PLAN DE CONTENIDOS</h1><h2 class="pv-sub">${calT && L.plCal ? `${esc(calT)} · ` : ''}${mLabel}${crN ? ` · ${esc(crN)}` : ''}</h2>
     <p class="pv-accs">${esc(accN.join(' · ') || scope)}</p><div class="pv-stats"><div><b>${rows.length}</b><span>piezas</span></div>${FMT_ORDER.map((f) => [f, rows.filter((r) => r.format === f).length]).filter(([, n]) => n).map(([f, n]) => `<div style="--fc:${FORMAT_COLOR[f]}">${fcode(f)}<b>${n}</b><span>${FORMATS[f]}</span></div>`).join('')}</div></div></section>`;
   const thanks = `<section class="pr-slide pv pv-cover"><div><img class="pv-logo" src="${LOGO}" alt="Universidad UTE"><h1 class="pv-title xl">Muchas gracias.</h1></div></section>`;
   const ov = document.createElement('div'); ov.className = 'pr-overlay pv-deck';
