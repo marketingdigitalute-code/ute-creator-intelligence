@@ -36,3 +36,7 @@ create policy "borrar plan" on content_plan for delete using (is_staff() or crea
 grant select, insert, update, delete on content_plan to authenticated;
 grant all on content_plan to service_role;
 -- Para filtrar comentarios por creador desde el super admin, el equipo lee las asignaciones (ya permitido) y la app las carga.
+
+-- Objetivo e idea de contenido por pieza (presentación en tabla por semana)
+alter table content_plan add column if not exists objective text;
+alter table content_plan add column if not exists idea text;

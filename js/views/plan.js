@@ -14,7 +14,7 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.g
 export const STATUS = { idea: ['Idea', '#9A948A'], borrador: ['En producción', '#D97745'], en_revision: ['En revisión', '#7B5EA7'], cambios: ['Cambios pedidos', '#C2412D'], aprobado: ['Aprobado', '#0F4495'], publicado: ['Publicado', '#2F7D5B'] };
 export const COMP = { cumplido: ['A tiempo', '#2F7D5B', '✓'], atrasado: ['Atrasado', '#D9A21B', '!'], no_cumplido: ['No publicado', '#C2412D', '✕'], sin_aprobar: ['Llegó sin aprobar', '#9A948A', '?'], sin_datos: ['Sin datos aún', '#9A948A', '…'], programado: ['Programado', '#6E8BC0', ''] };
 const ACT = { enviado: 'Envió a revisión', aprobado: 'Aprobó', cambios: 'Pidió cambios', comentario: 'Comentó', editado: 'Editó' };
-const CONTENT = ['title', 'topic', 'account_id', 'format', 'planned_date', 'planned_time', 'copy', 'script', 'funnel_stage'];
+const CONTENT = ['title', 'topic', 'account_id', 'format', 'planned_date', 'planned_time', 'copy', 'script', 'funnel_stage', 'objective', 'idea'];
 const TOPICS = ['Admisiones y oferta académica', 'Vida estudiantil', 'Académico / educativo', 'Logros y reconocimientos', 'Eventos', 'Institucional', 'Investigación y vinculación', 'Tendencia / entretenimiento'];
 const PILLARS_DEFAULT = [{ name: 'Docentes', text: 'Acompañamiento y cercanía' }, { name: 'Vida universitaria', text: '' }, { name: 'Lo vivo, lo demuestro', text: 'Experiencias reales' }, { name: 'Futuro profesional', text: '' }];
 const STAGE_TXT = { reconocimiento: 'Awareness (reconocimiento)', consideracion: 'Consideración', conversion: 'Conversión', fidelizacion: 'Fidelización' };
@@ -160,7 +160,7 @@ const reviewBox = (r) => (r.review_note && ['cambios', 'aprobado', 'en_revision'
 
 function card(r, s, comp) {
   const a = s.accounts.find((x) => x.id === r.account_id); const st = STATUS[r.status] || STATUS.idea; const c = comp?.get(r.id); const cc = c && COMP[c.k];
-  return `<button class="pl-card ${r.status === 'cambios' ? 'is-cambios' : ''}" data-plan="${esc(r.id)}" style="--pc:${PLAT_COLOR[r.platform] || '#999'};--sc:${st[1]}" title="${esc(`${r.title}\n${PLATFORMS[r.platform] || ''} · ${FORMATS[r.format] || ''} · ${a?.handle || ''}\n${st[0]}${cc && c.k !== 'programado' ? ` · ${cc[0]}` : ''}`)}">
+  return `<button class="pl-card fmt-${esc(r.format || 'otro')} ${r.status === 'cambios' ? 'is-cambios' : ''}" data-plan="${esc(r.id)}" style="--pc:${FORMAT_COLOR[r.format] || '#999'};--sc:${st[1]}" title="${esc(`${r.title}\n${PLATFORMS[r.platform] || ''} · ${FORMATS[r.format] || ''} · ${a?.handle || ''}\n${st[0]}${cc && c.k !== 'programado' ? ` · ${cc[0]}` : ''}`)}">
     ${r.planned_time ? `<span class="pl-t">${esc(r.planned_time)}</span>` : ''}<span class="pl-f" style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}">${FORMAT_SHORT[r.format] || '·'}</span><span class="pl-n">${esc(r.title)}</span>${cc && cc[2] ? `<i class="pl-c" style="--cc:${cc[1]}" title="${cc[0]}">${cc[2]}</i>` : `<i class="pl-s" title="${st[0]}"></i>`}</button>`;
 }
 
@@ -211,7 +211,7 @@ export const planView = {
     el.querySelector('#plDoc')?.addEventListener('click', () => approvalDoc(ctx, monthRows()));
     el.querySelector('#plSendAll')?.addEventListener('click', async () => {
       const xs = monthRows().filter((r) => ['idea', 'borrador', 'cambios'].includes(r.status));
-      const miss = [['script', 'idea o guion']].map(([k, l]) => [l, xs.filter((r) => !r[k]).length]).filter(([, n]) => n);
+      const miss = [['idea', 'idea de contenido']].map(([k, l]) => [l, xs.filter((r) => !r[k]).length]).filter(([, n]) => n);
       const noBrief = !briefOf(ctx.state, scopeCr(L), L.plMonth);
       if (!(await confirmBox('Enviar a revisión', `Se enviarán <b>${xs.length}</b> piezas de ${MONTHS[+L.plMonth.slice(5) - 1]} al equipo de marketing para que las aprueben o pidan ajustes. Después puede seguir editándolas.${miss.length || noBrief ? `<br><br><b>Antes de enviar, revise:</b><br>${miss.map(([l, n]) => `· ${n} pieza${n > 1 ? 's' : ''} sin ${l}`).join('<br>')}${noBrief ? `${miss.length ? '<br>' : ''}· El mes no tiene objetivos y pilares` : ''}` : ''}`, miss.length || noBrief ? 'Enviar igual' : 'Enviar'))) return;
       try { await store.reviewPlans(xs.map((r) => r.id), 'enviado'); toast(`${xs.length} piezas enviadas a revisión`); ctx.rerender(); } catch (err) { toast('No se pudo enviar: ' + err.message); }
@@ -343,7 +343,7 @@ function calendarTab(ctx, rows, accs) {
   }
   const sugAccs = (L.plAcc ? accs.filter((a) => a.id === L.plAcc) : accs.filter((a) => !L.plUnit || a.unit_id === L.plUnit)).slice(0, 6);
   const sug = sugAccs.map((a) => ({ a, b: bestHours(ctx, a.id) })).filter((x) => x.b.hours.length);
-  return `<div class="cal pl-cal">${WEEKDAYS.map((w) => `<div class="cal-h">${w}</div>`).join('')}${cells.join('')}</div>
+  return `${fmtLegend(rows)}<div class="cal pl-cal">${WEEKDAYS.map((w) => `<div class="cal-h">${w}</div>`).join('')}${cells.join('')}</div>
     <p class="small muted pl-legend">Marcas en piezas vencidas: ${['cumplido', 'atrasado', 'no_cumplido'].map((k) => `<span><i class="pl-c" style="--cc:${COMP[k][1]}">${COMP[k][2]}</i> ${COMP[k][0]}</span>`).join(' ')}</p>
     <div class="card dcard" style="margin-top:14px"><h3>Horarios sugeridos por cuenta</h3>
       ${sug.length ? `<div class="pl-sug">${sug.map(({ a, b }) => `<div><div><span class="dot" style="background:${PLAT_COLOR[a.platform]}"></span> <b>${esc(a.handle)}</b> <span class="small muted">${PLATFORMS[a.platform]}</span></div>
@@ -351,6 +351,13 @@ function calendarTab(ctx, rows, accs) {
         <p class="small muted">Horas en las que las publicaciones de cada cuenta rindieron más frente a su propio promedio (mínimo 3 publicaciones por hora). Es una guía, no una garantía: coincidir no prueba causa.</p>`
       : '<p class="small muted">Todavía no hay historial suficiente (hora de publicación y alcance) para sugerir horarios en estas cuentas.</p>'}</div>`;
 }
+
+/** Leyenda de formatos: código + color, con cuántas piezas hay de cada uno. */
+const FMT_ORDER = ['reel', 'carrusel', 'imagen', 'historia', 'video', 'tiktok', 'otro'];
+function fmtLegend(rows, cls = '') {
+  return `<div class="fmt-legend ${cls}">${FMT_ORDER.map((f) => { const n = rows.filter((r) => r.format === f).length; return `<span class="${n ? '' : 'zero'}"><b class="fcode" style="--fc:${FORMAT_COLOR[f]}">${FORMAT_SHORT[f]}</b>${FORMATS[f]}${n ? ` <em>${n}</em>` : ''}</span>`; }).join('')}</div>`;
+}
+const fcode = (f) => `<b class="fcode" style="--fc:${FORMAT_COLOR[f] || '#9A948A'}">${FORMAT_SHORT[f] || '·'}</b>`;
 
 const scopeCr = (L) => (isStaffUser() ? L.plCr || '' : store.user.creator_id || '');
 const crName = (s, id) => s.creators.find((c) => c.id === id)?.name || 'Sin creador asignado';
@@ -445,9 +452,11 @@ function quickAdd(ctx, date, extra = {}) {
       <form class="qa-form" id="qaForm">
         <label><span>Pilar <span class="muted small">(opcional)</span></span><input class="input" name="topic" maxlength="60" value="${esc(f0.topic)}" placeholder="Escriba el pilar, ej.: Vida universitaria">
           ${used.length ? `<span class="qa-chips">${used.map((t) => `<button type="button" class="pill ${f0.topic === t ? 'p-hi' : ''}" data-qtopic="${esc(t)}">${esc(t)}</button>`).join('')}</span>` : ''}</label>
-        <div><div class="qa-lab">Formato</div><span class="qa-chips">${fmts.map((k) => `<button type="button" class="pill ${f0.format === k ? 'p-hi' : ''}" data-qfmt="${k}">${FORMATS[k]}</button>`).join('')}</span></div>
+        <div><div class="qa-lab">Formato</div><span class="qa-chips">${fmts.map((k) => `<button type="button" class="pill ${f0.format === k ? 'p-hi' : ''}" data-qfmt="${k}">${fcode(k)} ${FORMATS[k]}</button>`).join('')}</span></div>
         <label>Título del post <input class="input" name="title" required maxlength="140" placeholder="Ej.: ¿Por qué deberías estudiar…?"></label>
-        <label>Idea, contenido o guion <textarea class="input" name="script" rows="5" placeholder="Qué se va a ver o decir. Puede escribirlo en viñetas, una idea por línea."></textarea></label>
+        <label><span>Objetivo <span class="muted small">(opcional)</span></span><input class="input" name="objective" maxlength="160" placeholder="Ej.: Generar guardados, informar, generar interacción"></label>
+        <label>Idea de contenido <textarea class="input" name="idea" rows="3" placeholder="De qué trata la pieza, en una o dos frases."></textarea></label>
+        <label><span>Guion <span class="muted small">(opcional)</span></span><textarea class="input" name="script" rows="4" placeholder="Hook, desarrollo, cierre… o Slide 1, Slide 2… Una línea por parte."></textarea></label>
         <label><span>Copy <span class="muted small">(opcional)</span></span><textarea class="input" name="copy" rows="2" placeholder="Texto que acompaña la publicación"></textarea></label>
         ${accs.length > 1 ? `<label>Cuenta <select class="input" name="account_id" required><option value="">Elegir…</option>${accs.map((a) => `<option value="${esc(a.id)}" ${f0.account_id === a.id ? 'selected' : ''}>${esc(accLabel(a))}</option>`).join('')}</select></label>` : ''}
         <div class="row qa-actions"><button type="button" class="btn ghost" id="qaMore" title="Hora, embudo, estado y más">Más opciones</button><span style="flex:1"></span>
@@ -460,7 +469,7 @@ function quickAdd(ctx, date, extra = {}) {
     m.el.querySelectorAll('[data-qopen]').forEach((b) => b.addEventListener('click', () => { const r = (s.content_plan || []).find((x) => x.id === b.dataset.qopen); if (r) { dirty = false; m.close(); openEditor(ctx, r); } }));
     const row = () => {
       const acc = s.accounts.find((a) => a.id === (f.account_id ? f.account_id.value : f0.account_id));
-      return { title: f.title.value.trim(), topic: f.topic.value.trim() || null, script: f.script.value.trim() || null, copy: f.copy.value.trim() || null, format: f0.format, planned_date: date, planned_time: null,
+      return { title: f.title.value.trim(), topic: f.topic.value.trim() || null, objective: f.objective.value.trim() || null, idea: f.idea.value.trim() || null, script: f.script.value.trim() || null, copy: f.copy.value.trim() || null, format: f0.format, planned_date: date, planned_time: null,
         account_id: acc?.id || '', platform: acc?.platform || '', unit_id: acc?.unit_id || null, status: 'idea', creator_id: cr || null };
     };
     const save = async () => {
@@ -470,7 +479,7 @@ function quickAdd(ctx, date, extra = {}) {
     };
     f.addEventListener('submit', async (e) => { e.preventDefault(); if (await save()) { toast('Guardado'); m.close(); ctx.rerender(); } });
     m.el.querySelector('#qaAnother').onclick = async () => { if (await save()) { toast('Guardado. Agregue la siguiente.'); ctx.rerender(); draw(); m.el.querySelector('[name=title]')?.focus(); } };
-    m.el.querySelector('#qaMore').onclick = () => { const r = row(); dirty = false; m.close(); openEditor(ctx, { ...r, topic: r.topic || '', script: r.script || '', copy: r.copy || '', planned_time: '' }); };
+    m.el.querySelector('#qaMore').onclick = () => { const r = row(); dirty = false; m.close(); openEditor(ctx, { ...r, topic: r.topic || '', objective: r.objective || '', idea: r.idea || '', script: r.script || '', copy: r.copy || '', planned_time: '' }); };
     setTimeout(() => m.el.querySelector('[name=title]')?.focus(), 30);
   };
   draw();
@@ -480,7 +489,7 @@ function openEditor(ctx, r0) {
   const s = ctx.state, L = ctx.local;
   const accs = myAccounts(ctx);
   const isNew = !r0.id;
-  const r = { status: 'idea', platform: '', format: 'reel', planned_time: '', title: '', topic: '', copy: '', script: '', funnel_stage: '', account_id: L.plAcc || (accs.length === 1 ? accs[0].id : ''), creator_id: store.user.creator_id || '', ...r0 };
+  const r = { status: 'idea', platform: '', format: 'reel', planned_time: '', title: '', topic: '', objective: '', idea: '', copy: '', script: '', funnel_stage: '', account_id: L.plAcc || (accs.length === 1 ? accs[0].id : ''), creator_id: store.user.creator_id || '', ...r0 };
   const orig = { ...r };
   if (!r.platform && r.account_id) r.platform = s.accounts.find((a) => a.id === r.account_id)?.platform || '';
   const isStaff = isStaffUser();
@@ -514,6 +523,8 @@ function openEditor(ctx, r0) {
       <label>Etapa del embudo <select class="input" name="funnel_stage"><option value="">Sin definir</option>${Object.entries(FUNNEL).map(([k, l]) => `<option value="${k}" ${r.funnel_stage === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label>Estado <select class="input" name="status" ${!isStaff && !['idea', 'borrador'].includes(orig.status) ? 'disabled' : ''}>${stOpts.map((k) => `<option value="${k}" ${r.status === k ? 'selected' : ''}>${STATUS[k][0]}</option>`).join('')}</select><span class="pl-hint">${!isStaff ? 'Idea = aún sin desarrollar · En producción = la está preparando. La aprobación la da marketing.' : 'Idea y En producción son del creador; En revisión, Cambios y Aprobado, del flujo de aprobación.'}</span></label>
       ${isStaff ? `<label>Creador <select class="input" name="creator_id"><option value="">Sin asignar</option>${s.creators.map((c) => `<option value="${esc(c.id)}" ${r.creator_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}
+      <label class="pl-wide">Objetivo <input class="input" name="objective" maxlength="160" value="${esc(r.objective || '')}" placeholder="Ej.: Informar y generar guardados"></label>
+      <label class="pl-wide">Idea de contenido <textarea class="input" name="idea" rows="3" placeholder="De qué trata la pieza.">${esc(r.idea || '')}</textarea></label>
       <label class="pl-wide">Copy (texto de la publicación) <textarea class="input" name="copy" rows="5" maxlength="${max}" placeholder="Texto que acompaña la publicación, hashtags y menciones.">${esc(r.copy || '')}</textarea><span class="pl-hint"><span id="plCount">${(r.copy || '').length}</span> / ${max} caracteres</span></label>
       <label class="pl-wide">Guion <textarea class="input" name="script" rows="8" placeholder="Escenas, texto en pantalla, audio…">${esc(r.script || '')}</textarea>
         <span class="pl-hint"><button type="button" class="btn ghost sm" id="plTpl">Insertar plantilla de guion</button></span></label>
@@ -542,7 +553,7 @@ function openEditor(ctx, r0) {
       const acc = s.accounts.find((x) => x.id === r.account_id);
       if (!acc) { toast('Elija una cuenta'); return null; }
       const row = { id: r.id, title: r.title.trim(), topic: (r.topic || '').trim() || null, account_id: acc.id, platform: acc.platform, unit_id: acc.unit_id || null, format: r.format || null, planned_date: r.planned_date, planned_time: r.planned_time || null,
-        funnel_stage: r.funnel_stage || null, status: (f.status.disabled ? orig.status : r.status) || 'idea', copy: r.copy || null, script: r.script || null, creator_id: (isStaff ? r.creator_id : (orig.creator_id || store.user.creator_id)) || null };
+        funnel_stage: r.funnel_stage || null, status: (f.status.disabled ? orig.status : r.status) || 'idea', copy: r.copy || null, script: r.script || null, objective: (r.objective || '').trim() || null, idea: (r.idea || '').trim() || null, creator_id: (isStaff ? r.creator_id : (orig.creator_id || store.user.creator_id)) || null };
       const changed = !isNew && CONTENT.filter((k) => String(row[k] ?? '') !== String(orig[k] ?? ''));
       if (locked && changed.length) { row.status = 'en_revision'; row.submitted_at = new Date().toISOString(); }
       if (!row.id) delete row.id;
@@ -551,7 +562,7 @@ function openEditor(ctx, r0) {
         if (!isNew) {
           if (locked && changed.length) await store.planEvent(id, 'enviado', 'Modificó una pieza aprobada').catch(() => {});
           else if (isStaff && row.status !== orig.status && ['aprobado', 'cambios', 'en_revision'].includes(row.status)) await store.planEvent(id, { aprobado: 'aprobado', cambios: 'cambios', en_revision: 'enviado' }[row.status]).catch(() => {});
-          else if (changed.length) await store.planEvent(id, 'editado', changed.map((k) => ({ title: 'título', topic: 'categoría', account_id: 'cuenta', format: 'formato', planned_date: 'fecha', planned_time: 'hora', copy: 'copy', script: 'guion', funnel_stage: 'embudo' }[k])).join(', ')).catch(() => {});
+          else if (changed.length) await store.planEvent(id, 'editado', changed.map((k) => ({ title: 'título', topic: 'categoría', account_id: 'cuenta', format: 'formato', planned_date: 'fecha', planned_time: 'hora', copy: 'copy', script: 'guion', funnel_stage: 'embudo', objective: 'objetivo', idea: 'idea' }[k])).join(', ')).catch(() => {});
         }
         ctx.local.plMonth = row.planned_date.slice(0, 7);
         if (locked && changed.length) toast('Guardado. Volvió a revisión de marketing.');
@@ -648,7 +659,7 @@ function approvalDoc(ctx, rows0) {
     <table class="pd-tbl"><thead><tr><th>#</th><th>Fecha</th><th>Hora</th><th>Red · cuenta</th><th>Tipo</th><th>Categoría</th><th>Pieza</th><th>Estado</th><th>OK</th></tr></thead><tbody>
       ${rows.map((r, i) => { const a = s.accounts.find((x) => x.id === r.account_id); return `<tr><td>${i + 1}</td><td>${dfmt(r.planned_date)}</td><td>${esc(r.planned_time || '—')}</td><td>${esc(PLATFORMS[r.platform] || '')} · ${esc(a?.handle || '')}</td><td>${esc(FORMATS[r.format] || '')}</td><td>${esc(r.topic || '—')}</td><td><b>${esc(r.title)}</b></td><td>${esc((STATUS[r.status] || STATUS.idea)[0])}</td><td class="pd-box">☐</td></tr>`; }).join('')}</tbody></table>
     ${rows.map((r, i) => { const a = s.accounts.find((x) => x.id === r.account_id); return `<section class="pd-piece"><h2>${i + 1}. ${esc(r.title)}</h2><p class="pd-sub">${dfmt(r.planned_date)}${r.planned_time ? ` · ${esc(r.planned_time)}` : ''} · ${esc(PLATFORMS[r.platform] || '')} · ${esc(a?.handle || '')} · ${esc(FORMATS[r.format] || '')}${r.topic ? ` · ${esc(r.topic)}` : ''}${r.funnel_stage ? ` · ${esc(FUNNEL[r.funnel_stage])}` : ''}</p>
-      <div class="pd-cols"><div><h3>Copy</h3><p class="pd-text">${esc(r.copy || 'Sin copy todavía.')}</p></div><div><h3>Guion</h3><p class="pd-text">${esc(r.script || 'Sin guion todavía.')}</p></div></div>
+      ${r.objective || r.idea ? `<div class="pd-cols">${r.objective ? `<div><h3>Objetivo</h3><p class="pd-text">${esc(r.objective)}</p></div>` : ''}${r.idea ? `<div><h3>Idea de contenido</h3><p class="pd-text">${esc(r.idea)}</p></div>` : ''}</div>` : ''}<div class="pd-cols"><div><h3>Copy</h3><p class="pd-text">${esc(r.copy || 'Sin copy todavía.')}</p></div><div><h3>Guion</h3><p class="pd-text">${esc(r.script || 'Sin guion todavía.')}</p></div></div>
       ${r.review_note ? `<p class="pd-obs"><b>Observación de marketing:</b> ${esc(r.review_note)}</p>` : ''}<p class="pd-line">Observaciones: ______________________________________________ &nbsp; ☐ Aprobada &nbsp; ☐ Cambios</p></section>`; }).join('')}
     <footer class="pd-sign"><div><span></span>Elaborado por (creador)<br>Fecha:</div><div><span></span>Aprobado por (marketing)<br>Fecha:</div></footer>
   </div>`;
@@ -718,38 +729,41 @@ function briefSlides(s, b, rows) {
   return { head, tail };
 }
 
-/** Colores por pilar (pastel, texto oscuro legible). Sin pilar = gris. */
-const PCOL = ['#9DBBE6', '#C6EFC0', '#F7B3E3', '#FBE19A', '#D2C3F5', '#FFC8A8', '#A9E3DE', '#E3D5B8'];
-function pillarColors(s, rows, brief) {
-  const names = [...new Set([...(brief?.pillars || []).map((p) => p.name), ...rows.map((r) => r.topic)].filter(Boolean))];
-  const used = names.filter((n) => rows.some((r) => (r.topic || '').toLowerCase() === n.toLowerCase()));
-  const map = new Map(used.map((n, i) => [n.toLowerCase(), PCOL[i % PCOL.length]]));
-  return { col: (r) => map.get((r.topic || '').toLowerCase()) || '#EFEFEF', legend: used.map((n) => [n, map.get(n.toLowerCase())]) };
-}
 const pieceTitle = (r) => `${esc(FORMATS[r.format] || '')} “${esc(r.title)}”`;
-const bullets = (t, max = 5) => { const xs = String(t || '').split(/\n+/).map((x) => x.replace(/^[\s•\-*·]+/, '').trim()).filter(Boolean); return xs.length ? `<ul>${xs.slice(0, max).map((x) => `<li>${esc(x.length > 220 ? x.slice(0, 217) + '…' : x)}</li>`).join('')}${xs.length > max ? '<li class="muted">…</li>' : ''}</ul>` : ''; };
+const multi = (t) => { const xs = String(t || '').split(/\n+/).map((x) => x.trim()).filter(Boolean); return xs.length > 1 ? `<ul>${xs.map((x) => `<li>${esc(x.replace(/^[•\-*·]\s*/, ''))}</li>`).join('')}</ul>` : esc(xs[0] || ''); };
+const DOW = ['LUNES', 'MARTES', 'MIÉRCOLES', 'JUEVES', 'VIERNES', 'SÁBADO', 'DOMINGO'];
+const LOGO = 'img/logo-ute.png';
+/** Encabezado de cada diapositiva: logo UTE, a qué calendario corresponde y quién lo hizo. */
+const slideHead = (title, sub, crN) => `<header class="pv-hd"><img src="${LOGO}" alt="Universidad UTE"><div class="pv-hd-t"><b>${title}</b><span>${sub}</span></div>${crN ? `<div class="pv-hd-cr"><small>Creador</small><b>${esc(crN)}</b></div>` : ''}</header>`;
 
-/** Calendario del mes en una diapositiva (estilo "Campaña"): celdas coloreadas por pilar y leyenda arriba a la derecha. */
-function monthGrid(s, rows, ym, pc) {
+/** Calendario del mes: cada pieza con su código y color de formato. */
+function monthGrid(s, rows, ym, head) {
   const [y, m] = ym.split('-').map(Number); const last = new Date(y, m, 0).getDate(); const first = weekdayOf(`${ym}-01`);
   const cells = []; for (let i = 0; i < first; i++) cells.push('<div class="pv-c off"></div>');
   for (let d = 1; d <= last; d++) { const key = `${ym}-${pad(d)}`; const xs = rows.filter((r) => r.planned_date === key);
-    cells.push(`<div class="pv-c" ${xs.length ? `style="background:${pc.col(xs[0])}"` : ''}><b>${pad(d)}</b>${xs.map((r) => `<span ${xs.length > 1 ? `style="background:${pc.col(r)}"` : ''}>${pieceTitle(r)}</span>`).join('')}</div>`); }
+    cells.push(`<div class="pv-c"><b>${pad(d)}</b>${xs.map((r) => `<span class="pv-chip" style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}">${fcode(r.format)}${esc(r.title)}</span>`).join('')}</div>`); }
   const rest = (7 - ((first + last) % 7)) % 7; for (let i = 0; i < rest; i++) cells.push('<div class="pv-c off"></div>');
-  return `<section class="pr-slide pv"><div><div class="pv-head"><h1 class="pv-title">${MONTHS[m - 1].toUpperCase()} ${y}</h1>${pc.legend.length ? `<div class="pv-legend">${pc.legend.map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('')}</div>` : ''}</div>
+  return `<section class="pr-slide pv"><div>${head}<div class="pv-head" style="justify-content:flex-end">${fmtLegend(rows, 'pv-fl')}</div>
     <div class="pv-grid">${WEEKDAYS.map((w) => `<div class="pv-h">${w}</div>`).join('')}${cells.join('')}</div></div></section>`;
 }
 
-/** Una diapositiva por semana: columnas por día con formato, título, línea y la idea en viñetas. */
-function weekSlides(s, rows, ym, pc) {
+/** Una diapositiva por semana, en tabla: Fecha · Objetivo · Formato · Idea de contenido · Guion · Copy. */
+function weekSlides(s, rows, ym, headFor) {
   const [y, m] = ym.split('-').map(Number); const last = new Date(y, m, 0).getDate();
   const weeks = []; let wk = [];
   for (let d = 1; d <= last; d++) { const key = `${ym}-${pad(d)}`; wk.push(key); if (weekdayOf(key) === 6 || d === last) { weeks.push(wk); wk = []; } }
-  return weeks.map((days, n) => ({ days, n: n + 1 })).filter((w) => w.days.some((k) => rows.some((r) => r.planned_date === k))).map(({ days, n }) => {
-    const cols = days.map((key) => { const xs = rows.filter((r) => r.planned_date === key);
-      return `<div class="pv-day ${xs.length ? '' : 'empty'}" ${xs.length === 1 ? `style="background:${pc.col(xs[0])}"` : ''}><b class="pv-dn">${WEEKDAYS[weekdayOf(key)]} ${pad(+key.slice(8))}</b>${xs.map((r) => { const a = s.accounts.find((x) => x.id === r.account_id);
-        return `<div class="pv-piece" ${xs.length > 1 ? `style="background:${pc.col(r)}"` : ''}><div class="pv-pt">${pieceTitle(r)}</div>${r.topic || a ? `<div class="pv-tag">${esc([r.topic, a?.handle].filter(Boolean).join(' · '))}</div>` : ''}<div class="pv-dash"></div>${bullets(r.script) || '<p class="muted small">Sin idea escrita</p>'}${r.copy ? `<p class="pv-copy"><b>Copy:</b> ${esc(r.copy.length > 160 ? r.copy.slice(0, 157) + '…' : r.copy)}</p>` : ''}</div>`; }).join('')}</div>`; }).join('');
-    return `<section class="pr-slide pv"><div><h1 class="pv-title">SEMANA ${n}</h1><div class="pv-week">${cols}</div></div></section>`;
+  return weeks.map((days, n) => ({ days, n: n + 1, xs: rows.filter((r) => days.includes(r.planned_date)) })).filter((w) => w.xs.length).map(({ days, n, xs }) => {
+    const rng = `${+days[0].slice(8)} al ${+days.at(-1).slice(8)} de ${MONTHS[m - 1]} ${y}`;
+    return `<section class="pr-slide pv pv-wk"><div>${headFor(`Semana ${n}`, rng)}${fmtLegend(xs, 'pv-fl inline')}
+      <table class="pv-tab"><thead><tr><th>Fecha</th><th>Objetivo</th><th>Formato</th><th>Idea de contenido</th><th>Guion</th><th>Copy</th></tr></thead><tbody>
+      ${xs.map((r) => { const a = s.accounts.find((x) => x.id === r.account_id); const [yy, mm, dd] = r.planned_date.split('-');
+        return `<tr style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}"><td class="pv-date"><b>${dd}/${mm}/${yy.slice(2)}</b><span>${DOW[weekdayOf(r.planned_date)]}</span>${r.planned_time ? `<small>${esc(r.planned_time)}</small>` : ''}</td>
+          <td class="pv-obj">${esc(r.objective || '') || '<i class="na">Sin objetivo</i>'}</td>
+          <td class="pv-fmt">${fcode(r.format)}<span>${esc(FORMATS[r.format] || '')}</span>${a ? `<small>${esc(a.handle)}</small>` : ''}</td>
+          <td class="pv-idea"><b>${esc(r.title)}</b>${r.idea ? `<p>${multi(r.idea)}</p>` : ''}</td>
+          <td class="pv-txt">${multi(r.script) || '<i class="na">Sin guion</i>'}</td>
+          <td class="pv-txt pv-copy">${multi(r.copy) || '<i class="na">Sin copy</i>'}</td></tr>`; }).join('')}
+      </tbody></table></div></section>`;
   }).join('');
 }
 
@@ -759,30 +773,27 @@ function present(ctx) {
   const rows = planned(ctx).filter((r) => r.planned_date.startsWith(ym)).sort((a, b) => (a.planned_date + (a.planned_time || '')).localeCompare(b.planned_date + (b.planned_time || '')));
   if (!rows.length) { toast('No hay piezas planificadas en este mes'); return; }
   const scope = L.plAcc ? accLabel(s.accounts.find((a) => a.id === L.plAcc)) : L.plUnit ? unitName(s, L.plUnit) : store.user.role === 'creador' ? 'Mis cuentas' : 'Todas las facultades';
-  const dfmt = (d) => { const [, mm, dd] = d.split('-').map(Number); return `${WEEKDAYS[weekdayOf(d)]} ${dd} de ${MONTHS[mm - 1]}`; };
-  const crN = scopeCr(L) && isStaffUser() ? crName(s, scopeCr(L)) : (s.creators.find((c) => c.id === store.user.creator_id)?.name || '');
-  const brief = briefOf(s, scopeCr(L), ym); const bs = briefSlides(s, brief, rows); const pc = pillarColors(s, rows, brief);
-  const cover = `<section class="pr-slide pv pv-cover"><div><p class="pv-kick">Universidad UTE · Marketing</p><h1 class="pv-title xl">PLAN DE CONTENIDOS</h1><h2 class="pv-sub">${MONTHS[m - 1][0].toUpperCase() + MONTHS[m - 1].slice(1)} ${y} · ${esc(scope)}${crN ? ` · ${esc(crN)}` : ''}</h2>
-    <div class="pv-stats"><div><b>${rows.length}</b><span>piezas</span></div>${Object.keys(FORMATS).map((f) => [f, rows.filter((r) => r.format === f).length]).filter(([, n]) => n).map(([f, n]) => `<div><b>${n}</b><span>${FORMATS[f]}</span></div>`).join('')}</div></div></section>`;
-  const detail = () => rows.map((r, i) => { const a = s.accounts.find((x) => x.id === r.account_id);
-    return `<section class="pr-slide pv"><div class="pr-piece"><div class="pv-meta"><span>${i + 1}/${rows.length}</span><span>${dfmt(r.planned_date)}${r.planned_time ? ` · ${esc(r.planned_time)}` : ''}</span><span>${esc(PLATFORMS[r.platform] || '')} · ${esc(a?.handle || '')}</span>${r.topic ? `<span style="background:${pc.col(r)}">${esc(r.topic)}</span>` : ''}</div>
-      <h1 class="pv-title md">${pieceTitle(r)}</h1><div class="pr-cols">${r.script ? `<div><h3>Idea / guion</h3><p class="pr-text">${esc(r.script)}</p></div>` : ''}${r.copy ? `<div><h3>Copy</h3><p class="pr-text">${esc(r.copy)}</p></div>` : ''}${!r.copy && !r.script ? '<p class="muted">Sin idea ni copy todavía.</p>' : ''}</div></div></section>`; }).join('');
-  const thanks = '<section class="pr-slide pv pv-cover"><div><h1 class="pv-title xl">Muchas gracias.</h1></div></section>';
-  let withDetail = false;
+  const crIds = [...new Set(rows.map((r) => r.creator_id).filter(Boolean))];
+  const crN = scopeCr(L) && isStaffUser() ? crName(s, scopeCr(L)) : !isStaffUser() ? (s.creators.find((c) => c.id === store.user.creator_id)?.name || store.user.name || '') : crIds.map((id) => crName(s, id)).join(', ');
+  const mLabel = `${MONTHS[m - 1][0].toUpperCase() + MONTHS[m - 1].slice(1)} ${y}`;
+  const headFor = (t, sub) => slideHead(t, sub, crN);
+  const brief = briefOf(s, scopeCr(L), ym); const bs = briefSlides(s, brief, rows);
+  const accN = [...new Set(rows.map((r) => s.accounts.find((a) => a.id === r.account_id)?.handle).filter(Boolean))];
+  const cover = `<section class="pr-slide pv pv-cover"><div><img class="pv-logo" src="${LOGO}" alt="Universidad UTE"><h1 class="pv-title xl">PLAN DE CONTENIDOS</h1><h2 class="pv-sub">${mLabel}${crN ? ` · ${esc(crN)}` : ''}</h2>
+    <p class="pv-accs">${esc(accN.join(' · ') || scope)}</p><div class="pv-stats"><div><b>${rows.length}</b><span>piezas</span></div>${FMT_ORDER.map((f) => [f, rows.filter((r) => r.format === f).length]).filter(([, n]) => n).map(([f, n]) => `<div style="--fc:${FORMAT_COLOR[f]}">${fcode(f)}<b>${n}</b><span>${FORMATS[f]}</span></div>`).join('')}</div></div></section>`;
+  const thanks = `<section class="pr-slide pv pv-cover"><div><img class="pv-logo" src="${LOGO}" alt="Universidad UTE"><h1 class="pv-title xl">Muchas gracias.</h1></div></section>`;
   const ov = document.createElement('div'); ov.className = 'pr-overlay pv-deck';
-  const build = () => `${cover}${bs.head}${monthGrid(s, rows, ym, pc)}${weekSlides(s, rows, ym, pc)}${withDetail ? detail() : ''}${bs.tail}${thanks}`;
-  ov.innerHTML = `<div class="pr-bar"><b>${esc(scope)} · ${MONTHS[m - 1]} ${y}</b><span style="flex:1"></span><button class="btn sm" data-prd title="Agrega una diapositiva por pieza con la idea y el copy completos">Detalle por pieza: no</button><button class="btn sm" data-prp>‹</button><span class="pr-pos"></span><button class="btn sm" data-prn>›</button><button class="btn sm" data-print>Imprimir / PDF</button><button class="btn sm" data-prx>Cerrar</button></div><div class="pr-deck">${build()}</div>`;
+  ov.innerHTML = `<div class="pr-bar"><b>${esc(crN || scope)} · ${mLabel}</b><span style="flex:1"></span><button class="btn sm" data-prp>‹</button><span class="pr-pos"></span><button class="btn sm" data-prn>›</button><button class="btn sm" data-print>Imprimir / PDF</button><button class="btn sm" data-prx>Cerrar</button></div><div class="pr-deck">${cover}${bs.head}${monthGrid(s, rows, ym, headFor('Calendario del mes', mLabel))}${weekSlides(s, rows, ym, headFor)}${bs.tail}${thanks}</div>`;
   document.body.appendChild(ov); document.body.classList.add('presenting');
-  let all = [...ov.querySelectorAll('.pr-slide')]; let i = 0;
+  const all = [...ov.querySelectorAll('.pr-slide')]; let i = 0;
   const show = () => { all.forEach((sl, k) => sl.classList.toggle('on', k === i)); ov.querySelector('.pr-pos').textContent = `${i + 1} / ${all.length}`; };
   const close = () => { ov.remove(); document.body.classList.remove('presenting'); document.removeEventListener('keydown', key); };
   const key = (e) => { if (e.key === 'ArrowRight' || e.key === ' ') { i = Math.min(all.length - 1, i + 1); show(); } else if (e.key === 'ArrowLeft') { i = Math.max(0, i - 1); show(); } else if (e.key === 'Escape') close(); };
   document.addEventListener('keydown', key);
-  ov.querySelector('[data-prd]').onclick = (e) => { withDetail = !withDetail; e.target.textContent = `Detalle por pieza: ${withDetail ? 'sí' : 'no'}`; ov.querySelector('.pr-deck').innerHTML = build(); all = [...ov.querySelectorAll('.pr-slide')]; i = Math.min(i, all.length - 1); show(); };
   ov.querySelector('[data-prp]').onclick = () => { i = Math.max(0, i - 1); show(); };
   ov.querySelector('[data-prn]').onclick = () => { i = Math.min(all.length - 1, i + 1); show(); };
   ov.querySelector('[data-prx]').onclick = close;
   ov.querySelector('[data-print]').onclick = () => window.print();
-  ov.querySelector('.pr-deck').onclick = (e) => { if (!e.target.closest('a,button')) { i = Math.min(all.length - 1, i + 1); show(); } };
+  ov.querySelector('.pr-deck').onclick = (e) => { if (!e.target.closest('a,button,td')) { i = Math.min(all.length - 1, i + 1); show(); } };
   show();
 }

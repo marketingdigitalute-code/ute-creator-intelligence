@@ -1413,3 +1413,38 @@ body.presenting .overlay { z-index: 10001; }
 .pv-deck .pr-cards > div, .pv-deck .pr-pills > div { border: 2px solid #111; box-shadow: 5px 5px 0 #0B4BA8; }
 .pv-deck .pr-pills em { color: #0B4BA8; } .pv-deck .pr-refs h3 { color: #0B4BA8 !important; } .pv-deck .pr-refs a { color: #0B4BA8; }
 @media print { .pv-deck .pr-slide { min-height: 0; } .pv-deck .pr-slide::after { display: none; } .pv-c, .pv-day, .pv-piece, .pv-legend i { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+
+/* ARTI · códigos y colores por formato */
+.fcode { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 4px; border-radius: 6px; background: var(--fc); color: #fff; font: 800 11px/1 var(--sans); letter-spacing: .02em; flex: none; }
+.fmt-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 0 0 10px; font-size: 13px; }
+.fmt-legend span { display: inline-flex; gap: 6px; align-items: center; } .fmt-legend em { font-style: normal; font-weight: 700; color: #555; }
+.fmt-legend span.zero { opacity: .45; }
+.pl-card { border-left: 4px solid var(--pc); background: color-mix(in srgb, var(--pc) 14%, #fff); }
+.pl-card .pl-f { background: var(--fc); color: #fff; border-radius: 5px; padding: 1px 4px; font-weight: 800; font-size: 10px; }
+
+/* ARTI · presentación en tabla por semana */
+.pv-hd { display: flex; align-items: center; gap: 18px; padding: 0 0 12px; margin-bottom: 14px; border-bottom: 3px solid #0B4BA8; }
+.pv-hd img { height: 38px; width: auto; }
+.pv-hd-t { display: grid; flex: 1; } .pv-hd-t b { font: 900 clamp(22px, 2.6vw, 34px)/1 var(--sans); letter-spacing: -.02em; color: #0B4BA8; text-transform: uppercase; } .pv-hd-t span { font-size: 15px; color: #333; margin-top: 4px; }
+.pv-hd-cr { text-align: right; display: grid; } .pv-hd-cr small { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: #777; } .pv-hd-cr b { font-size: 17px; }
+.pv-fl .fcode { min-width: 26px; height: 24px; font-size: 12px; } .pv-fl { font-weight: 600; }
+.pv-fl.inline { margin-bottom: 10px; }
+.pv-head .pv-fl { justify-content: flex-end; }
+.pv-chip { display: flex; gap: 4px; align-items: flex-start; background: color-mix(in srgb, var(--fc) 16%, #fff); border-left: 3px solid var(--fc); border-radius: 4px; padding: 2px 4px !important; font-weight: 700; }
+.pv-chip .fcode { min-width: 18px; height: 16px; font-size: 9.5px; }
+.pv-wk::after { clip-path: polygon(0 98.6%, 100% 98.6%, 100% 100%, 0 100%) !important; }
+.pv-tab { width: 100%; border-collapse: separate; border-spacing: 6px; font-size: 12.5px; line-height: 1.35; table-layout: fixed; }
+.pv-tab th { background: #0B4BA8; color: #fff; border-radius: 999px; padding: 9px 8px; font-weight: 800; font-size: 13px; }
+.pv-tab th:nth-child(1) { width: 8%; } .pv-tab th:nth-child(2) { width: 13%; } .pv-tab th:nth-child(3) { width: 9%; } .pv-tab th:nth-child(4) { width: 22%; } .pv-tab th:nth-child(5) { width: 28%; } .pv-tab th:nth-child(6) { width: 20%; }
+.pv-tab td { background: #F2F3F5; padding: 10px; vertical-align: middle; text-align: center; }
+.pv-tab td.pv-txt { text-align: left; white-space: normal; } .pv-tab ul { margin: 0; padding-left: 16px; } .pv-tab li { margin: 1px 0; }
+.pv-date { background: #0B4BA8 !important; color: #fff; display: table-cell; } .pv-date b { display: block; font-size: 14px; } .pv-date span { display: block; font-weight: 800; font-size: 11.5px; } .pv-date small { display: block; opacity: .85; }
+.pv-fmt { background: color-mix(in srgb, var(--fc) 16%, #fff) !important; border-left: 5px solid var(--fc); } .pv-fmt .fcode { min-width: 34px; height: 30px; font-size: 15px; border-radius: 8px; margin: 0 auto 4px; display: grid; } .pv-fmt span { display: block; font-weight: 700; font-size: 14px; } .pv-fmt small { display: block; font-size: 10.5px; color: #555; margin-top: 2px; }
+.pv-idea b { display: block; font-size: 13.5px; margin-bottom: 4px; } .pv-idea p { margin: 0; text-align: center; }
+.pv-copy { font-size: 11.5px; } .pv-tab .na { color: #9a9a9a; font-size: 11.5px; }
+.pv-logo { height: 64px; width: auto; display: block; margin-bottom: 26px; }
+.pv-accs { font-size: 15px; color: #444; margin: -12px 0 20px; }
+.pv-stats div { position: relative; } .pv-stats .fcode { position: absolute; top: 8px; right: 8px; }
+@media print { .pv-tab td, .pv-tab th, .fcode, .pv-chip, .pl-card { -webkit-print-color-adjust: exact; print-color-adjust: exact; } .pv-deck .pr-slide { page-break-inside: avoid; } }
+.pv-fl .zero { display: none; }
+.qa-chips .pill { display: inline-flex; gap: 5px; align-items: center; } .qa-chips .fcode { min-width: 18px; height: 17px; font-size: 10px; }
