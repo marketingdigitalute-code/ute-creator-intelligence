@@ -36,7 +36,7 @@ export const dailyView = {
     const maxH = Math.max(1, ...hours.map((h) => h.length));
     const lastSync = s.post_metrics.reduce((m, r) => (r.captured_at > m ? r.captured_at : m), '');
 
-    const nav = `<div style="display:flex;flex-wrap:nowrap;gap:8px;align-items:center">
+    const nav = `<div style="display:flex;flex-wrap:nowrap;gap:8px;align-items:center"><a class="btn ghost" href="#publicaciones">‹ Publicaciones</a>
       <button class="btn sm" id="dPrev" aria-label="Día anterior">‹</button>
       <input type="date" class="input sm" style="width:auto" id="dDate" value="${day}" aria-label="Día">
       <button class="btn sm" id="dNext" aria-label="Día siguiente">›</button>

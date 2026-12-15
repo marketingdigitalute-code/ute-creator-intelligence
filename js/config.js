@@ -10,7 +10,7 @@
 export const CONFIG = {
   supabaseUrl: 'https://lztpmzdzvumkxqtzxynx.supabase.co',      // ej. 'https://abcd1234.supabase.co'
   supabaseAnonKey: 'sb_publishable_taVCwEv7Z-Rv9WteBP4_DA_lp9BIgS2', // ej. 'eyJhbGciOi...'
-  appName: 'UTE Creator Intelligence',
+  appName: 'ARTI · Marketing UTE',
   // Umbrales para emitir conclusiones automáticas
   insights: { minGroupN: 5, minTotalN: 15, minLiftPct: 15 },
 };

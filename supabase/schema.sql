@@ -1,5 +1,5 @@
 -- =====================================================================
--- UTE CREATOR INTELLIGENCE · Esquema PostgreSQL para Supabase
+-- ARTI (antes UTE Creator Intelligence) · Esquema PostgreSQL para Supabase
 -- Ejecutar en: Supabase > SQL Editor (una sola vez, en orden).
 -- Principios:
 --   * NULL = dato no disponible. 0 = valor cero real. Nunca se rellena con 0.

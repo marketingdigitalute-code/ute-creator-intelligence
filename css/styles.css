@@ -1342,3 +1342,74 @@ body.presenting .overlay { z-index: 10001; }
 .pl-hint .pill { cursor: pointer; }
 .pl-form label { align-content: start; } .pl-form label > .input { align-self: start; }
 .cm-k { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0 0 14px; }
+/* ARTI: marca */
+.brand-mark.arti { background: transparent; width: 40px; height: 40px; }
+.brand-mark.arti::after { display: none; }
+.brand-mark.arti svg { width: 40px; height: 40px; }
+
+/* ARTI · destacado reciente */
+.dhl { margin-bottom: 14px; }
+.hl-sum { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 4px 0 10px; font-size: 14px; }
+.hl-alert { margin-left: auto; background: #FFF1E8; color: #B4410F; padding: 4px 10px; border-radius: 999px; font-weight: 600; text-decoration: none; }
+.hl-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.hl { background: #fff; border: 1px solid var(--line, #e6e6e6); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; min-width: 0; }
+.hl:hover { box-shadow: 0 4px 14px rgba(15,68,149,.10); }
+.hl-k { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: #0F4495; font-weight: 700; }
+.hl .thumb, .hl img { width: 100%; height: 120px; object-fit: cover; border-radius: 10px; }
+.hl-t { font-weight: 600; font-size: 13px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.hl-s { font-size: 12px; color: #555; }
+.hl-na { color: #888; font-size: 13px; padding: 30px 0; text-align: center; }
+@media (max-width: 1000px) { .hl-grid { grid-template-columns: repeat(2, 1fr); } }
+
+/* ARTI · alta rápida de piezas */
+.qa-form { display: grid; gap: 12px; }
+.qa-form label { display: grid; gap: 4px; font-weight: 600; font-size: 13px; }
+.qa-lab { font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+.qa-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; font-weight: 400; }
+.qa-chips .pill { cursor: pointer; border: 1px solid #d9d9d9; background: #fff; }
+.qa-chips .pill.p-hi { border-color: #0F4495; }
+.qa-actions { gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.qa-day { background: #F5F7FB; border-radius: 12px; padding: 8px 10px; margin-bottom: 12px; display: grid; gap: 4px; }
+.qa-item { font-size: 13px; cursor: pointer; padding: 4px 6px; border-radius: 8px; } .qa-item:hover { background: #fff; }
+
+/* ARTI · presentación visual (estilo campaña) */
+.pr-overlay.pv-deck { background: #DCE3F0; color: #111; }
+.pv-deck .pr-bar { background: #0F1B33; color: #fff; }
+.pv-deck .pr-slide { background: #fff; color: #111; padding: 4vh 4vw 6vh; }
+.pv-deck .pr-slide::after { content: ''; position: absolute; right: 0; bottom: 0; width: 100%; height: 100%; pointer-events: none; background: #0B4BA8; clip-path: polygon(100% 0, 100% 100%, 0 100%, 0 97%, 96% 88%); }
+.pv-deck .pr-slide > div { position: relative; z-index: 1; align-self: flex-start; }
+.pv-deck h1, .pv-deck h2, .pv-deck h3 { color: #111 !important; }
+.pv-title { font: 900 clamp(34px, 5.4vw, 72px)/.92 var(--sans); letter-spacing: -.045em; text-transform: uppercase; margin: 0 0 18px; color: #111; }
+.pv-title.xl { font-size: clamp(44px, 8vw, 110px); text-transform: none; }
+.pv-title.md { font-size: clamp(26px, 3.6vw, 46px); text-transform: none; letter-spacing: -.02em; }
+.pv-cover.on { align-items: center !important; } .pv-cover > div { align-self: center !important; }
+.pv-kick { text-transform: uppercase; letter-spacing: .14em; font-size: 13px; color: #0B4BA8; font-weight: 700; margin: 0 0 10px; }
+.pv-sub { font-size: clamp(18px, 2.6vw, 30px); font-weight: 600; margin: 0 0 24px; }
+.pv-stats { display: flex; flex-wrap: wrap; gap: 12px; }
+.pv-stats div { border: 2px solid #111; border-radius: 14px; padding: 10px 18px; display: grid; background: #fff; }
+.pv-stats b { font-size: 28px; } .pv-stats span { font-size: 13px; }
+.pv-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; }
+.pv-legend { display: grid; gap: 6px; }
+.pv-legend span { display: flex; align-items: center; gap: 8px; border: 2px solid #111; border-radius: 99px; padding: 2px 14px 2px 4px; font-weight: 800; font-size: 12px; text-transform: uppercase; background: #f4f4f4; }
+.pv-legend i { width: 18px; height: 18px; border-radius: 50%; border: 2px solid #111; }
+.pv-grid { display: grid; grid-template-columns: repeat(7, 1fr); border: 2px solid #111; background: #F4F4F4; }
+.pv-h { font-weight: 800; font-size: 11px; text-transform: uppercase; text-align: center; padding: 8px 2px; border: 1px solid #111; background: #fff; }
+.pv-c { min-height: 9.5vh; border: 1px solid #111; padding: 5px 6px; display: grid; align-content: start; gap: 3px; font-size: 11px; font-weight: 700; line-height: 1.25; }
+.pv-c.off { background: #fafafa; } .pv-c b { font-size: 11px; } .pv-c span { border-radius: 4px; padding: 0 2px; }
+.pv-week { display: flex; justify-content: center; border: 1.5px solid #111; min-height: 64vh; max-width: 1200px; margin: 0 auto; background: #fff; }
+.pv-day { flex: 3 1 0; border-right: 1.5px solid #111; padding: 10px 12px; display: grid; align-content: start; gap: 10px; min-width: 0; font-size: 13px; }
+.pv-day:last-child { border-right: 0; } .pv-day.empty { flex: .6 1 0; }
+.pv-dn { font-size: 12px; }
+.pv-piece { border-radius: 8px; padding: 2px 4px; } .pv-pt { font-weight: 800; }
+.pv-tag { font-size: 11px; opacity: .75; margin-top: 2px; }
+.pv-dash { border-top: 2px dashed #111; margin: 14px 0 8px; }
+.pv-piece ul { margin: 0; padding-left: 18px; font-weight: 600; font-size: 12.5px; line-height: 1.4; }
+.pv-copy { font-size: 11.5px; margin: 8px 0 0; }
+.pv-meta { display: flex; gap: 10px; flex-wrap: wrap; font-size: 14px; } .pv-meta span { border: 1.5px solid #111; border-radius: 99px; padding: 2px 12px; }
+.pv-deck .pr-cols h3 { color: #0B4BA8 !important; }
+.pv-deck .pr-b { background: #fff; } .pv-deck .pr-big { color: #111; text-shadow: none; letter-spacing: -.045em; }
+.pv-deck .pr-kicker { color: #0B4BA8 !important; font-weight: 700; }
+.pv-deck .pr-objs h3 { color: #111 !important; }
+.pv-deck .pr-cards > div, .pv-deck .pr-pills > div { border: 2px solid #111; box-shadow: 5px 5px 0 #0B4BA8; }
+.pv-deck .pr-pills em { color: #0B4BA8; } .pv-deck .pr-refs h3 { color: #0B4BA8 !important; } .pv-deck .pr-refs a { color: #0B4BA8; }
+@media print { .pv-deck .pr-slide { min-height: 0; } .pv-deck .pr-slide::after { display: none; } .pv-c, .pv-day, .pv-piece, .pv-legend i { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
