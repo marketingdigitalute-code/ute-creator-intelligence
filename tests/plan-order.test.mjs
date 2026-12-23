@@ -60,3 +60,11 @@ test('base sin las columnas nuevas: se puede mover de día y no se duplican rép
   await assert.rejects(store.savePlanMulti({ title: 'X', account_id: 'ig', planned_date: '2027-01-05' }, ['fb']), /multicuenta/);
   assert.equal(store.state.content_plan.length, 1);
 });
+test('mover: la pantalla cambia antes de guardar y, si falla, solo esa pieza vuelve a su lugar', async () => {
+  setup('supabase', ['sort_order', 'multi_id'], [{ ...R('a', '2027-01-05'), title: 'A', copy: 'texto', sort_order: null, multi_id: null }, { ...R('b', '2027-01-06'), sort_order: null, multi_id: null }]);
+  const real = store.adapter.update; store.adapter.update = async (t, id, p) => { if (id === 'a') throw new Error('sin conexión'); return real?.(t, id, p); };
+  const w = store.movePlans([{ id: 'a', planned_date: '2027-01-06', sort_order: 1 }, { id: 'b', sort_order: 2 }]);
+  assert.equal(store.state.content_plan[0].planned_date, '2027-01-06');
+  await assert.rejects(w, /sin conexión/);
+  const [a, b] = store.state.content_plan; assert.deepEqual([a.planned_date, a.sort_order, a.title, a.copy, b.sort_order], ['2027-01-05', null, 'A', 'texto', 2]);
+});
