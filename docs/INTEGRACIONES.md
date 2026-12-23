@@ -69,6 +69,8 @@ Empiece por la rápida y pida la completa en paralelo. TikTok describe el Sandbo
 6. Pulse **Apply changes**.
 7. En **Target users** agregue cada cuenta de TikTok entrando con su usuario. Puede tardar hasta una hora en aparecer.
 
+**Cuentas sin contraseña, con la sesión abierta en un celular.** Donde TikTok pida iniciar sesión (Target users y paso 4), elija **Usar código QR**. En la app del celular, deje activa esa cuenta, abra el escáner de códigos QR de TikTok, escanee y confirme. Entre una cuenta y otra, cierre la sesión de TikTok solo en el navegador de la computadora, **nunca en el celular**: sin la contraseña podría perder el acceso.
+
 **2. Guardar las claves** en Supabase > Edge Functions > Secrets (nunca en el chat ni en el código)
 
 | Secreto | Valor |
