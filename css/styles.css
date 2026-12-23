@@ -763,7 +763,7 @@ select.need { border-color: color-mix(in srgb, var(--orange) 60%, transparent); 
 .fcard { border-top: 4px solid var(--c); display: flex; flex-direction: column; gap: 10px; }
 .fhead b { display: block; color: var(--c); font-size: 16px; } .fhead span { font-size: 12.5px; color: var(--ink2); }
 .fnum b { font: 600 32px/1 var(--serif); } .fnum small { color: var(--ink2); margin-left: 6px; }
-.fmet { display: flex; flex-direction: column; } .fmet span { font-size: 12.5px; color: var(--ink2); } .fmet b { font: 600 22px var(--serif); } .fmet.sm b { font-size: 17px; } .fmet small { font-weight: 600; font-size: 12px; }
+
 .fbest { list-style: none; padding: 8px 0 0; margin: 0; border-top: 1px dashed var(--line2); font-size: 13px; }
 .fbest li { display: flex; justify-content: space-between; padding: 2px 0; } .fbest span { color: var(--ink2); }
 .fpost { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: center; padding: 6px; border-radius: 10px; background: var(--ivory); cursor: pointer; }
@@ -1467,3 +1467,33 @@ body.presenting .overlay { z-index: 10001; }
 .ml-box .ml-i { display: inline-flex; flex-direction: row; gap: 6px; align-items: center; padding: 5px 10px; border: 1px solid var(--line); border-radius: 99px; background: #fff; font-size: 13px; font-weight: 500; cursor: pointer; }
 .ml-box .ml-i:has(:checked) { border-color: var(--ute-blue); background: #EEF2FA; }
 .ml-box .ml-i input { width: auto; margin: 0; }
+
+/* Dashboard por facultad: selector (hasta 4) y comparación */
+.dpick { grid-template-columns: minmax(180px, 240px) minmax(180px, 240px) auto 1fr; }
+.dpick > .btn, .dpick > .chip-x { justify-self: start; min-height: 42px; }
+.fpick { grid-column: 1 / -1; }
+.fpick-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 10px; }
+.fpick-h b { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--ute-blue); }
+.fchipu { min-height: 40px; font-weight: 600; display: inline-flex; align-items: center; gap: 7px; text-align: left; }
+.fchipu.on { background: #EEF2FA; color: var(--ink); border: 2px solid var(--uc, var(--ute-blue)); }
+.fchipu i { width: 10px; height: 10px; border-radius: 50%; background: var(--uc); flex: none; }
+.fchipu:disabled { opacity: .45; cursor: not-allowed; }
+.fsec { margin-top: 30px; }
+.fcmp { width: 100%; border-collapse: collapse; table-layout: fixed; min-width: calc(130px + var(--fc, 2) * 150px); }
+.fcmp th, .fcmp td { padding: 12px 14px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); white-space: normal; }
+.fcmp thead th { font-size: 14px; } .fcmp thead .dot { margin-right: 7px; }
+.fcmp th[scope=row] { position: sticky; left: 0; z-index: 1; background: #fff; font-size: 13.5px; font-weight: 600; color: var(--ink2); }
+.fcmp thead th:first-child { width: 150px; }
+.fpick .chips .fchipu.on:hover { background: #EEF2FA !important; color: var(--ink) !important; border-color: var(--uc, var(--ute-blue)) !important; }
+.fcmp tbody tr:last-child > * { border-bottom: 0; }
+.fcv { font: 600 20px/1.2 var(--serif); font-variant-numeric: tabular-nums; border: 0; background: none; padding: 0; color: var(--ink); }
+.fcv .na { font: 500 13px var(--sans); }
+button.fcv, .flink { cursor: pointer; } button.fcv:hover, .flink:hover { text-decoration: underline; color: var(--ute-blue); }
+.flink { border: 0; background: none; padding: 6px 0; font-weight: 600; text-align: left; }
+.ftop { margin-left: 8px; padding: 2px 8px; border-radius: 99px; background: var(--mist); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.fbarc { height: 6px; margin: 7px 0 5px; border-radius: 4px; background: var(--mist); } .fbarc i { display: block; height: 100%; border-radius: 4px; }
+.fcmp td small { display: block; font-size: 12px; }
+.fred { margin-bottom: 14px; } .fred h3 { margin: 0 0 10px; } .fred .seg { flex-wrap: wrap; }
+.fplat { margin-top: 14px; }
+@media (max-width: 900px) { .dpick { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { .dkpis.k7 { grid-template-columns: 1fr 1fr; } .fcmp { min-width: calc(100px + var(--fc, 2) * 125px); } .fcmp th, .fcmp td { padding: 10px 8px; } .fcmp thead th:first-child { width: 122px; } .fcmp th[scope=row] { font-size: 12.5px; } .ftop { margin-left: 0; display: inline-block; } }

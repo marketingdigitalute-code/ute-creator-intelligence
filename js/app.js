@@ -11,6 +11,7 @@ import { destroyCharts, mountSparks } from './ui/charts.js';
 import { VIEWS, NAV, navFor, CREATOR_VIEWS, REDIRECT } from './views/index.js';
 import { alertBell, alertBanner, openAlerts } from './views/alerts.js';
 import { planBadge } from './views/plan.js';
+import { loadDashSel } from './views/faculties.js';
 import { pendingCount } from './views/comments.js';
 
 const ARTI = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><line x1="28" y1="5" x2="28" y2="12" stroke="#F28B30" stroke-width="2.5" stroke-linecap="round"/><circle cx="28" cy="5" r="3.2" fill="#F28B30"/><rect x="5" y="25" width="5" height="11" rx="2.5" fill="#F28B30"/><rect x="46" y="25" width="5" height="11" rx="2.5" fill="#F28B30"/><rect x="8" y="12" width="40" height="34" rx="14" fill="#1C4FC4"/><rect x="13" y="17" width="30" height="24" rx="10" fill="#EAF2FF"/><circle cx="22" cy="27" r="3.6" fill="#0E2F86"/><circle cx="34" cy="27" r="3.6" fill="#0E2F86"/><circle cx="23.2" cy="25.8" r="1.2" fill="#fff"/><circle cx="35.2" cy="25.8" r="1.2" fill="#fff"/><circle cx="17.5" cy="33" r="2.4" fill="#FF9EC4" opacity=".85"/><circle cx="38.5" cy="33" r="2.4" fill="#FF9EC4" opacity=".85"/><path d="M23 33.5q5 4.5 10 0" fill="none" stroke="#0E2F86" stroke-width="2.2" stroke-linecap="round"/><line x1="52" y1="53" x2="60" y2="61" stroke="#F28B30" stroke-width="5" stroke-linecap="round"/><circle cx="46" cy="47" r="9.5" fill="#BFE3FF" fill-opacity=".75" stroke="#0E2F86" stroke-width="3.5"/><path d="M41.5 44.5a5 5 0 0 1 4-3" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>`;
@@ -298,6 +299,7 @@ async function boot() {
   }
   const saved = await store.getMeta('filters'); if (saved) Object.assign(app.filters, saved);
   app.filters.format ??= 'all'; app.filters.funnel ??= 'all';
+  await loadDashSel(app.local);
   shell();
   store.onChange(() => { app.enrichedCache = null; });
   if (mode === 'local' && !store.state.posts.length && !store.state.account_snapshots.length && !(await store.getMeta('first_run_done'))) {

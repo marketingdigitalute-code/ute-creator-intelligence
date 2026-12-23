@@ -8,6 +8,7 @@ import { bindPostClicks } from './shared.js';
 import { topTriple } from './tops.js';
 import { drillAttr, bindDrills } from './drill.js';
 import { planDash } from './plan.js';
+import { facultyPicker, facultySection, bindFaculties, pickableUnits } from './faculties.js';
 import { store } from '../core/store.js';
 import { pendingCount } from './comments.js';
 let DRILL_POSTS = [], DRILL_PERIOD = '';
@@ -55,7 +56,7 @@ function compute(ctx) {
   const s = ctx.state, L = ctx.local;
   const all = s.accounts.filter((a) => s.posts.some((x) => x.account_id === a.id) || s.account_snapshots.some((x) => x.account_id === a.id));
   const crSet = L.dCr ? new Set((s.creator_accounts || []).filter((x) => x.creator_id === L.dCr).map((x) => x.account_id)) : null;
-  const accs = all.filter((a) => (L.dPlat === 'all' || a.platform === L.dPlat) && (L.dWho === 'all' || a.unit_id === L.dWho) && (!crSet || crSet.has(a.id)) && (!L.dAcc || a.id === L.dAcc));
+  const accs = all.filter((a) => (L.dPlat === 'all' || a.platform === L.dPlat) && (!L.dUnits?.length || L.dUnits.includes(a.unit_id)) && (!crSet || crSet.has(a.id)) && (!L.dAcc || a.id === L.dAcc));
   const ids = new Set(accs.map((a) => a.id));
   const cur = filterPosts(ctx.enriched, ALL, ctx.p).filter((x) => ids.has(x.account_id));
   const prev = filterPosts(ctx.enriched, ALL, ctx.prev).filter((x) => ids.has(x.account_id));
@@ -119,7 +120,7 @@ const na = () => ''; // Sin dato: el bloque no se muestra
 function matrix(ctx, D, accRows) {
   const s = ctx.state, L = ctx.local;
   const plats = L.dPlat === 'all' ? Object.keys(PLATFORMS) : [L.dPlat];
-  const units = s.units.filter((u) => u.active !== false && (L.dWho === 'all' || u.id === L.dWho)
+  const units = s.units.filter((u) => u.active !== false && (!L.dUnits.length || L.dUnits.includes(u.id))
     && (u.type === 'facultad' || u.type === 'institucional' || s.accounts.some((a) => a.unit_id === u.id)));
   const order = { institucional: 0, facultad: 1, posgrado: 2, educacion_continua: 3, otra: 4 };
   units.sort((a, b) => (order[a.type] ?? 9) - (order[b.type] ?? 9) || a.name.localeCompare(b.name));
@@ -293,18 +294,13 @@ function evoTable(ms) {
 
 export const dashboardView = {
   render(ctx) {
-    const L = ctx.local; L.dPlat ??= 'all'; L.dWho ??= 'all'; L.dAcc ??= null; L.dCr ??= null;
-    if (L.dWho !== 'all' && !ctx.state.units.some((u) => u.id === L.dWho)) L.dWho = 'all';
-    if (!ctx.state.posts.length && !ctx.state.account_snapshots.length) return `<div class="page-head"><div><h1>Inicio</h1></div></div><div class="card empty"><h3>Aún no hay datos</h3><p>Cargue datos desde Actualizar datos.</p><a class="btn primary" href="#actualizar">Cargar datos</a></div>`;
+    const L = ctx.local; L.dPlat ??= 'all'; L.dUnits ??= []; L.dAcc ??= null; L.dCr ??= null;
+    L.dUnits = L.dUnits.filter((id) => ctx.state.units.some((u) => u.id === id) && ctx.state.accounts.some((a) => a.unit_id === id && (ctx.state.posts.some((x) => x.account_id === a.id) || ctx.state.account_snapshots.some((x) => x.account_id === a.id))));
+    if (!ctx.state.posts.length && !ctx.state.account_snapshots.length) return `<div class="page-head"><div><h1>Dashboard</h1></div></div><div class="card empty"><h3>Aún no hay datos</h3><p>Cargue datos desde Actualizar datos.</p><a class="btn primary" href="#actualizar">Cargar datos</a></div>`;
     const D = compute(ctx); const { s, cur, prev, fc, fp, ms } = D; DRILL_POSTS = cur; DRILL_PERIOD = `${fmtDate(ctx.p.from)} – ${fmtDate(ctx.p.to)}`;
     if (L.dAcc && !D.accs.length) { L.dAcc = null; return dashboardView.render(ctx); }
     const acc = L.dAcc ? D.accs[0] : null;
-    const uName = (u) => u.name.replace(' (DEMO)', '').replace(/^Fac\. /, 'Facultad de ').replace('Institucional UTE', 'UTE oficial');
-    const inst = s.units.filter((u) => u.type === 'institucional'), facs = s.units.filter((u) => u.type === 'facultad').sort((a, b) => a.name.localeCompare(b.name)), others = s.units.filter((u) => !['institucional', 'facultad'].includes(u.type) && s.accounts.some((a) => a.unit_id === u.id));
-    const uo = (u) => `<option value="${esc(u.id)}" ${L.dWho === u.id ? 'selected' : ''}>${esc(uName(u))}</option>`;
-    const unitOpts = `<option value="all">Toda la UTE (oficial + facultades)</option>${inst.map(uo).join('')}<optgroup label="Facultades">${facs.map(uo).join('')}</optgroup>${others.length ? `<optgroup label="Otras unidades">${others.map(uo).join('')}</optgroup>` : ''}`;
-    const crSetP = L.dCr ? new Set((s.creator_accounts || []).filter((x) => x.creator_id === L.dCr).map((x) => x.account_id)) : null;
-    const pickAccs = D.all.filter((a) => (L.dPlat === 'all' || a.platform === L.dPlat) && (L.dWho === 'all' || a.unit_id === L.dWho) && (!crSetP || crSetP.has(a.id)));
+    const units = pickableUnits(ctx, D.all);
     const crOpts = store.user.role !== 'creador' ? s.creators.filter((c) => (s.creator_accounts || []).some((x) => x.creator_id === c.id)) : [];
     const sp = (k) => ms.map((m) => m[k]);
     const k = (xs) => ({ n: xs.length, reach: sum(xs, (x) => x.m.reach), views: sum(xs, (x) => x.m.views), inter: sum(xs, (x) => x.interactions), er: erOf(xs), shares: sum(xs, (x) => x.m.shares), saves: sum(xs, (x) => x.m.saves), comments: sum(xs, (x) => x.m.comments), watch: med(xs, (x) => x.m.avg_watch_s), clicks: sum(xs, (x) => x.m.clicks), leads: sum(xs, (x) => x.m.leads) });
@@ -338,18 +334,18 @@ export const dashboardView = {
     const audBody = `<div class="dgrid g2">${card(`Ciudades ${covA(A.city)}`, A.city.rows.length ? cv('dCity') : na('Conecte TikTok o, para Meta, importe el reporte de audiencia.'))}${card(`Edad ${covA(A.age)}`, A.age.rows.length ? cv('dAge') : na('TikTok no entrega edades por API.'))}</div>
         <div class="dgrid g2">${card(`¿A qué hora está conectada? ${covA(A.hour)}`, A.hour.rows.length ? cv('dHour', 'sm') : na('Importe "seguidores en línea" de Instagram. Mientras tanto vea el mejor horario por rendimiento en Insights.'))}${card(`¿Qué día está más activa? ${covA(A.day)}`, A.day.rows.length ? cv('dDay', 'sm') : na('Sin dato de actividad por día.'))}</div>
         <div class="dgrid g2">${card(`Género ${covA(A.gen)}`, A.gen.rows.length ? cv('dGen', 'sm') : na('No importado.'))}${card(`Países ${covA(A.country)}`, A.country.rows.length ? cv('dCty', 'sm') : na('No importado.'))}</div>`;
-    return `<div class="page-head"><div><h1>${store.user.role === 'creador' ? 'Mi inicio' : 'Inicio'}</h1></div></div>
+    return `<div class="page-head"><div><h1>${store.user.role === 'creador' ? 'Mi dashboard' : 'Dashboard'}</h1></div></div>
       <div class="card dpick">
-        <div class="dpk"><label>Facultad</label><select id="dWho">${unitOpts}</select></div>
-        <div class="dpk"><label>Red social</label><select id="dPlat">${[['all', 'Todas las redes'], ...Object.entries(PLATFORMS)].map(([k2, l]) => `<option value="${k2}" ${L.dPlat === k2 ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-        ${crOpts.length ? `<div class="dpk"><label>Creador</label><select id="dCr"><option value="">Todos los creadores</option>${crOpts.map((c) => `<option value="${esc(c.id)}" ${L.dCr === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>` : ''}
-        <div class="dpk"><label>Cuenta</label><select id="dAcc"><option value="">Todas (${pickAccs.length})</option>${pickAccs.map((a) => `<option value="${esc(a.id)}" ${L.dAcc === a.id ? 'selected' : ''}>${esc(PLATFORMS[a.platform])} · ${esc(a.handle)}</option>`).join('')}</select></div>
-        ${L.dWho !== 'all' || L.dPlat !== 'all' || L.dAcc || L.dCr ? '<button class="btn" id="dReset">Ver todo</button>' : ''}
+        ${facultyPicker(ctx, units)}
+        <div class="dpk"><label for="dPlat">Plataforma</label><select id="dPlat">${[['all', 'Todas las plataformas'], ...Object.entries(PLATFORMS)].map(([k2, l]) => `<option value="${k2}" ${L.dPlat === k2 ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        ${crOpts.length ? `<div class="dpk"><label for="dCr">Creador</label><select id="dCr"><option value="">Todos los creadores</option>${crOpts.map((c) => `<option value="${esc(c.id)}" ${L.dCr === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>` : ''}
+        ${acc ? `<button class="chip-x" id="dAccX" title="Volver a la facultad completa">Cuenta: ${esc(acc.handle)} ✕</button>` : ''}
+        ${L.dUnits.length || L.dPlat !== 'all' || L.dAcc || L.dCr ? '<button class="btn" id="dReset">Ver todo</button>' : ''}
       </div>
+      <div class="dkpis k7">${tile('Seguidores', fc.end, fp.endCmp, 'int', sp('fol'))}${tile('Crecimiento neto', fc.net, fp.netCmp, 'int', sp('net'), '#2F7D5B')}${tile('Alcance', c.reach, p.reach, 'int', sp('reach'))}${tile('Reproducciones', c.views, p.views, 'int', sp('views'), '#8E5BB5')}${tile('Interacciones', c.inter, p.inter, 'int', sp('inter'), '#E8561E')}${tile('Engagement', c.er, p.er, 'pct2', sp('er'), '#E8561E')}${tile('Publicaciones', c.n, p.n, 'int', sp('n'), '#5B8DD6')}</div>
+      ${acc ? '' : facultySection(ctx, D)}
       ${acc ? '' : highlights(ctx, D)}
       <nav class="dnav">${SECTIONS.map(([id, l], i) => `<button data-dgo="${id}"><i>${i + 1}</i>${l}</button>`).join('')}</nav>
-
-      <div class="dkpis k7">${tile('Seguidores', fc.end, fp.endCmp, 'int', sp('fol'))}${tile('Crecimiento neto', fc.net, fp.netCmp, 'int', sp('net'), '#2F7D5B')}${tile('Alcance', c.reach, p.reach, 'int', sp('reach'))}${tile('Reproducciones', c.views, p.views, 'int', sp('views'), '#8E5BB5')}${tile('Interacciones', c.inter, p.inter, 'int', sp('inter'), '#E8561E')}${tile('Engagement', c.er, p.er, 'pct2', sp('er'), '#E8561E')}${tile('Publicaciones', c.n, p.n, 'int', sp('n'), '#5B8DD6')}</div>
 
       <section class="dsec" id="dImp"><h2><i>1</i>Impacto por red</h2>${followersBlock(ctx, D)}${impactSection(ctx, cur, prev, D.accs)}</section>
 
@@ -400,12 +396,10 @@ export const dashboardView = {
   after(el, ctx) {
     const L = ctx.local;
     mountSparks(el); bindPostClicks(el, ctx); bindDrills(el, ctx, () => DRILL_POSTS, DRILL_PERIOD);
-    el.querySelector('#dWho')?.addEventListener('change', (e) => { L.dWho = e.target.value; L.dAcc = null; ctx.rerender(); });
-    el.querySelector('#dPlat')?.addEventListener('change', (e) => { L.dPlat = e.target.value; L.dAcc = null; ctx.rerender(); });
-    el.querySelector('#dReset')?.addEventListener('click', () => { L.dWho = 'all'; L.dPlat = 'all'; L.dAcc = null; L.dCr = null; ctx.rerender(); });
+    el.querySelector('#dReset')?.addEventListener('click', () => { L.dUnits = []; L.dPlat = 'all'; L.dAcc = null; L.dCr = null; store.setMeta('dash_sel', null); ctx.rerender(); });
     el.querySelector('#dCr')?.addEventListener('change', (e) => { L.dCr = e.target.value || null; L.dAcc = null; ctx.rerender(); });
-    el.querySelector('#dAcc')?.addEventListener('change', (e) => { L.dAcc = e.target.value || null; ctx.rerender(); });
-    el.querySelectorAll('[data-dacc]').forEach((r) => { const go = () => { L.dAcc = r.dataset.dacc; L.dWho = ctx.state.accounts.find((a) => a.id === r.dataset.dacc)?.unit_id || 'all'; ctx.rerender(); window.scrollTo({ top: 0, behavior: 'smooth' }); }; r.addEventListener('click', go); r.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }); });
+    el.querySelector('#dAccX')?.addEventListener('click', () => { L.dAcc = null; ctx.rerender(); });
+    el.querySelectorAll('[data-dacc]').forEach((r) => { const go = () => { L.dAcc = r.dataset.dacc; const uid = ctx.state.accounts.find((a) => a.id === r.dataset.dacc)?.unit_id; L.dUnits = uid ? [uid] : []; ctx.rerender(); window.scrollTo({ top: 0, behavior: 'smooth' }); }; r.addEventListener('click', go); r.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }); });
     
     const tog = (k, v) => { L[k] = L[k] === v ? (k === 'dpDay' ? null : 'all') : v; L.dpN = 24; ctx.rerender(); };
     el.querySelectorAll('[data-dpd]').forEach((b) => b.addEventListener('click', () => tog('dpDay', b.dataset.dpd)));
@@ -418,7 +412,7 @@ export const dashboardView = {
     el.querySelector('[data-toptab]')?.addEventListener('click', () => { L.rmode = 'top'; });
     el.querySelectorAll('[data-dgo]').forEach((b) => b.addEventListener('click', () => el.querySelector('#' + b.dataset.dgo)?.scrollIntoView({ behavior: 'smooth', block: 'start' })));
 
-    const D = compute(ctx); const { cur, ms } = D; const lbl = ms.map((m) => m.label); const q = (id) => el.querySelector('#' + id);
+    const D = compute(ctx); bindFaculties(el, ctx, D, DRILL_PERIOD); const { cur, ms } = D; const lbl = ms.map((m) => m.label); const q = (id) => el.querySelector('#' + id);
     const plats = Object.keys(PLATFORMS).filter((pk) => ms.some((m) => isNum(m.fp[pk])));
     if (q('dFol')) lineChart(q('dFol'), lbl, plats.map((pk) => ({ label: PLATFORMS[pk], data: ms.map((m) => m.fp[pk] ?? null), color: PLAT_COLOR[pk] })), { area: true, stacked: true });
     if (q('dFolDay')) { const snaps = snapsByAccount(ctx.state); const days = []; for (let d = ctx.p.from; d <= ctx.p.to; d = new Date(Date.parse(d + 'T12:00:00') + 864e5).toISOString().slice(0, 10)) days.push(d);
@@ -451,7 +445,7 @@ export const dashboardView = {
 export const execSummary = {
   render(ctx) {
     if (!ctx.state.posts.length && !ctx.state.account_snapshots.length) return `<div class="page-head"><div><h1>Resumen ejecutivo</h1></div></div><div class="card empty"><h3>Aún no hay datos</h3><a class="btn primary" href="#actualizar">Cargar datos</a></div>`;
-    const L = { dPlat: 'all', dWho: 'all', dAcc: null };
+    const L = { dPlat: 'all', dUnits: [], dAcc: null };
     const D = compute({ ...ctx, local: L }); const { cur, prev, fc, fp, ms, s } = D; DRILL_POSTS = cur; DRILL_PERIOD = `${fmtDate(ctx.p.from)} – ${fmtDate(ctx.p.to)}`;
     const sp = (k) => ms.map((m) => m[k]);
     const er = (xs) => { const ok = xs.filter((x) => isNum(x.interactions) && isNum(x.m.reach) && x.m.reach > 0); const r = sum(ok, (x) => x.m.reach); return r ? (sum(ok, (x) => x.interactions) / r) * 100 : null; };
@@ -476,7 +470,7 @@ export const execSummary = {
   },
   after(el, ctx) {
     mountSparks(el); bindDrills(el, ctx, () => DRILL_POSTS, DRILL_PERIOD);
-    const D = compute({ ...ctx, local: { dPlat: 'all', dWho: 'all', dAcc: null } }); const { ms } = D; const lbl = ms.map((m) => m.label); const q = (id) => el.querySelector('#' + id);
+    const D = compute({ ...ctx, local: { dPlat: 'all', dUnits: [], dAcc: null } }); const { ms } = D; const lbl = ms.map((m) => m.label); const q = (id) => el.querySelector('#' + id);
     const plats = Object.keys(PLATFORMS).filter((pk) => ms.some((m) => isNum(m.fp[pk])));
     if (q('xFol')) lineChart(q('xFol'), lbl, plats.map((pk) => ({ label: PLATFORMS[pk], data: ms.map((m) => m.fp[pk] ?? null), color: PLAT_COLOR[pk] })));
     if (q('xReach')) lineChart(q('xReach'), lbl, [{ label: 'Alcance', data: ms.map((m) => m.reach), color: '#0F4495' }], { area: true });
