@@ -335,7 +335,7 @@ export const dashboardView = {
     const vids = cur.filter((x) => ['reel', 'video', 'tiktok'].includes(x.format)), vidsP = prev.filter((x) => ['reel', 'video', 'tiktok'].includes(x.format));
     const covA = (d) => (d.n ? `<span class="dcov" title="${d.n > 1 ? 'Promedio ponderado por seguidores' : ''}">${d.n} ${d.n === 1 ? 'cuenta' : 'cuentas'}</span>` : '');
 
-    const audBody = `<div class="dgrid g2">${card(`Ciudades ${covA(A.city)}`, A.city.rows.length ? cv('dCity') : na('TikTok no entrega ciudades; para Meta importe el reporte de audiencia.'))}${card(`Edad ${covA(A.age)}`, A.age.rows.length ? cv('dAge') : na('TikTok no entrega edades por API.'))}</div>
+    const audBody = `<div class="dgrid g2">${card(`Ciudades ${covA(A.city)}`, A.city.rows.length ? cv('dCity') : na('Conecte TikTok o, para Meta, importe el reporte de audiencia.'))}${card(`Edad ${covA(A.age)}`, A.age.rows.length ? cv('dAge') : na('TikTok no entrega edades por API.'))}</div>
         <div class="dgrid g2">${card(`¿A qué hora está conectada? ${covA(A.hour)}`, A.hour.rows.length ? cv('dHour', 'sm') : na('Importe "seguidores en línea" de Instagram. Mientras tanto vea el mejor horario por rendimiento en Insights.'))}${card(`¿Qué día está más activa? ${covA(A.day)}`, A.day.rows.length ? cv('dDay', 'sm') : na('Sin dato de actividad por día.'))}</div>
         <div class="dgrid g2">${card(`Género ${covA(A.gen)}`, A.gen.rows.length ? cv('dGen', 'sm') : na('No importado.'))}${card(`Países ${covA(A.country)}`, A.country.rows.length ? cv('dCty', 'sm') : na('No importado.'))}</div>`;
     return `<div class="page-head"><div><h1>${store.user.role === 'creador' ? 'Mi inicio' : 'Inicio'}</h1></div></div>

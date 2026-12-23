@@ -53,7 +53,7 @@ Trae cada día lo que se publicó en cada cuenta de TikTok, con sus métricas, l
 2. **Formulario "Accounts API Access Application Form"**: obligatorio desde el 20 de marzo de 2026, antes de enviar la app.
 3. **Crear la app** (My Apps > Create app):
    - Redirect URL: `https://<PROJECT_REF>.supabase.co/functions/v1/tiktok-auth/` (con la barra final).
-   - Permiso: solo **TikTok Accounts**. Dentro de él se necesitan `user.info.basic`, `user.info.username`, `user.info.stats`, `user.insights`, `video.list` y `video.insights`. No pida permisos de publicación, comentarios ni anuncios.
+   - Permiso: solo **TikTok Accounts**. Si el portal lo divide, marque únicamente los de lectura: datos de la cuenta (`user.info…`), `user.insights`, `video.list` y `video.insights`. No pida permisos de publicación, comentarios ni anuncios.
    - Suba un logo y no use la palabra "TikTok" en el nombre.
    - Uso, texto sugerido: *"Internal analytics dashboard for Universidad UTE. It reads organic performance of the TikTok accounts owned by the university (posts, views, engagement, followers, audience) to report results. Read-only: it does not publish content or message users. Access is limited to the university marketing team."*
 4. Esperar la aprobación. La revisión de la app suele tardar 2 a 3 días hábiles; el plazo del formulario no está publicado.

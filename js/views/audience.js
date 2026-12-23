@@ -29,7 +29,7 @@ export const audience = {
     const dim = (k) => (a.dims.get(k) || []).filter((r) => isNum(r.value_pct)).sort((x, y) => y.value_pct - x.value_pct);
     const cities = dim('ciudad'), countries = dim('pais'), ages = dim('edad').sort((x, y) => AGE_ORDER.indexOf(x.key) - AGE_ORDER.indexOf(y.key)), genders = dim('genero'), ag = dim('edad_genero'), provs = dim('provincia');
     const NAcard = (t, why) => `<div class="card"><h3>${t}</h3><p class="na-txt" style="margin-top:8px">No disponible</p><p class="small muted">${why}</p></div>`;
-    const platNoCity = a.account.platform === 'tiktok' ? 'TikTok no entrega ciudades ni edades de la audiencia por API; solo país y género.' : 'No se ha importado esta dimensión para la cuenta.';
+    const platNoCity = a.account.platform === 'tiktok' ? 'Todavía no hay ciudades ni edades de esta cuenta: llegan al conectar TikTok y con al menos 100 seguidores.' : 'No se ha importado esta dimensión para la cuenta.';
     return head + typeTabs + warn + `
       <div class="card" style="margin-bottom:14px"><div class="row between"><div class="fsel" style="min-width:280px"><label>Cuenta analizada</label><select id="audAcc">${accs.map((x) => `<option value="${esc(x.account.id)}" ${x.account.id === a.account.id ? 'selected' : ''}>${esc(PLATFORMS[x.account.platform])} · ${esc(x.account.handle)}</option>`).join('')}</select></div>
       <span class="small muted">Dato al ${fmtDate(a.date)} · ${platBadge(a.account.platform)}</span></div></div>
