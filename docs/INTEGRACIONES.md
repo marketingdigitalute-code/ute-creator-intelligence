@@ -43,11 +43,50 @@ Qué NO entrega Meta: impresiones de publicaciones de Instagram creadas desde ju
 
 ## TikTok: estadísticas automáticas
 
-Trae cada día lo que se publicó en cada cuenta de TikTok, con sus métricas, los seguidores y la audiencia. Solo lee. Las publicaciones entran en ARTI sin creador y se asignan en **Etiquetar publicaciones**.
+Trae cada día lo que se publicó en cada cuenta de TikTok, con sus métricas. Solo lee. Las publicaciones entran en ARTI sin creador y se asignan en **Etiquetar publicaciones**.
 
-> Estado (23 dic 2026): probado con respuestas simuladas, no con claves reales. El portal de TikTok no se pudo leer directamente; los campos y pasos salen de copias de su documentación y de guías de terceros. Puede haber ajustes en la primera corrida.
+| | Vía rápida (Sandbox) | Vía completa (API for Business) |
+|---|---|---|
+| Aprobación de TikTok | No hace falta | Sí, con formulario y revisión |
+| Cuentas | Hasta 10 | Sin ese límite |
+| Vistas, me gusta, comentarios, compartidos | Sí | Sí |
+| Seguidores | Total de cada día, desde que se conecta | También 60 días atrás, ganados y perdidos |
+| Alcance, guardados, tiempo de visualización, audiencia | No | Sí |
 
-### 1. Pedir el acceso (lo aprueba TikTok)
+Empiece por la rápida y pida la completa en paralelo. TikTok describe el Sandbox como un entorno de pruebas: puede cambiar sus reglas, así que no conviene quedarse solo con él.
+
+> Estado (23 dic 2026): probado con respuestas simuladas, no con claves reales. Los pasos de la vía rápida salen de la documentación oficial (developers.tiktok.com/doc/add-a-sandbox, login-kit-web, tiktok-api-v2-video-list); los de la completa, sobre todo de guías de terceros.
+
+### Vía rápida
+
+**1. Crear la app**
+
+1. Entre a https://developers.tiktok.com/apps, regístrese con el correo institucional y pulse **Connect an app**.
+2. En la página de la app, cambie el interruptor junto al nombre a **Sandbox** y pulse **Create Sandbox**.
+3. En **App details** complete nombre ("ARTI UTE", sin la palabra TikTok), ícono de 1024 x 1024, categoría y descripción. Plataforma: **Web**. Si pide enlaces de términos y privacidad, use los de la web de la universidad.
+4. Agregue el producto **Login Kit** con esta Redirect URI, con la barra final: `https://<PROJECT_REF>.supabase.co/functions/v1/tiktok-auth/`
+5. En **Scopes** deje: `user.info.basic`, `user.info.profile`, `user.info.stats` y `video.list`. Ninguno de publicación.
+6. Pulse **Apply changes**.
+7. En **Target users** agregue cada cuenta de TikTok entrando con su usuario. Puede tardar hasta una hora en aparecer.
+
+**2. Guardar las claves** en Supabase > Edge Functions > Secrets (nunca en el chat ni en el código)
+
+| Secreto | Valor |
+|---|---|
+| `TIKTOK_CLIENT_KEY` | Client key **del Sandbox** |
+| `TIKTOK_CLIENT_SECRET` | Client secret **del Sandbox** |
+| `TIKTOK_REDIRECT_URI` | La misma Redirect URI, idéntica y con la barra final |
+| `TIKTOK_STATE` | Una cadena larga inventada, solo letras y números |
+
+**3. Desplegar las funciones.** Con la CLI: `supabase functions deploy tiktok-sync --no-verify-jwt` y `supabase functions deploy tiktok-auth --no-verify-jwt`. Desde el panel: pegar `supabase/dashboard/tiktok-auth.ts` y `supabase/dashboard/tiktok-sync.ts` y desactivar "Verify JWT" en ambas. Cada función hace su propio control: `tiktok-auth` exige `TIKTOK_STATE` y `tiktok-sync` solo la ejecutan un administrador o el programador. La corrida diaria (06:15 de Ecuador) está en `supabase/cron.sql`.
+
+**4. Autorizar cada cuenta (una vez por cuenta).** Abra este enlace con la sesión de esa cuenta de TikTok y acepte todos los permisos:
+`https://<PROJECT_REF>.supabase.co/functions/v1/tiktok-auth/?conectar=<TIKTOK_STATE>`
+La página dice "LISTO" con el nombre de la cuenta. ARTI la conecta sola, o la crea si no existía; en ese caso asígnele su facultad en Configuración > Cuentas. No comparta el enlace: contiene `TIKTOK_STATE`. El permiso se renueva solo durante un año.
+
+**5. Probar.** Autorice primero una sola cuenta. En Configuración > Integraciones API > TikTok pulse **Sincronizar ahora**: el estado debe ser `ok`. Compare en TikTok Studio 3 publicaciones y los seguidores. Sincronice otra vez: el número de publicaciones no debe subir. Si cuadra, autorice las demás.
+
+### Vía completa (pedirla en paralelo)
 
 1. **Registro de desarrollador** en https://business-api.tiktok.com/portal con correo institucional y la web de la universidad (mismo dominio). Un Gmail puede ser motivo de rechazo.
 2. **Formulario "Accounts API Access Application Form"**: obligatorio desde el 20 de marzo de 2026, antes de enviar la app.
@@ -57,40 +96,9 @@ Trae cada día lo que se publicó en cada cuenta de TikTok, con sus métricas, l
    - Suba un logo y no use la palabra "TikTok" en el nombre.
    - Uso, texto sugerido: *"Internal analytics dashboard for Universidad UTE. It reads organic performance of the TikTok accounts owned by the university (posts, views, engagement, followers, audience) to report results. Read-only: it does not publish content or message users. Access is limited to the university marketing team."*
 4. Esperar la aprobación. La revisión de la app suele tardar 2 a 3 días hábiles; el plazo del formulario no está publicado.
+5. Al aprobarse, guarde `TIKTOK_APP_ID` y `TIKTOK_APP_SECRET` en los mismos secretos. Copie "TikTok account holder authorization URL" (My Apps > App Detail), agregue `&state=<TIKTOK_STATE>` y ábralo con cada cuenta. La cuenta pasa sola a la vía completa sin duplicar publicaciones.
 
-### 2. Guardar las claves
-
-En Supabase > Edge Functions > Secrets (nunca en el chat ni en el código):
-
-| Secreto | Valor |
-|---|---|
-| `TIKTOK_APP_ID` | App ID de la app aprobada |
-| `TIKTOK_APP_SECRET` | Secret de la app |
-| `TIKTOK_REDIRECT_URI` | La misma Redirect URL, idéntica y con la barra final |
-| `TIKTOK_STATE` | Una cadena larga inventada, solo letras y números |
-
-### 3. Desplegar las funciones
-
-Con la CLI: `supabase functions deploy tiktok-sync --no-verify-jwt` y `supabase functions deploy tiktok-auth --no-verify-jwt`. Desde el panel: pegar `supabase/dashboard/tiktok-auth.ts` y `supabase/dashboard/tiktok-sync.ts` y desactivar "Verify JWT" en ambas. `tiktok-sync` hace su propio control: solo la ejecutan un administrador o el programador. La corrida diaria (06:15 de Ecuador) está en `supabase/cron.sql`.
-
-### 4. Autorizar cada cuenta (una vez por cuenta)
-
-1. En My Apps > App Detail, copie "TikTok account holder authorization URL" y agregue `&state=<TIKTOK_STATE>` al final.
-2. Ábralo con la sesión de **esa** cuenta de TikTok y acepte. Para la siguiente cuenta, cambie de sesión y repita.
-3. La página dice "LISTO" con el nombre de la cuenta. ARTI la conecta sola, o la crea si no existía; en ese caso asígnele su facultad en Configuración > Cuentas.
-
-El permiso se renueva solo durante aproximadamente un año; después hay que volver a autorizar.
-
-### 5. Prueba
-
-1. Autorizar primero una sola cuenta.
-2. Configuración > Integraciones API > TikTok > **Sincronizar ahora**. En "Últimas ejecuciones" el estado debe ser `ok`, con el número de publicaciones.
-3. Comparar en TikTok Studio 3 publicaciones (vistas, me gusta, comentarios) y los seguidores. Es normal una diferencia pequeña: TikTok entrega estas cifras con 24 a 48 horas de retraso.
-4. Sincronizar otra vez: el número de publicaciones en ARTI no debe subir.
-5. Si todo cuadra, autorizar las demás cuentas.
-
-Qué se obtiene: publicaciones del último año (vistas, alcance, me gusta, comentarios, compartidos, favoritos, tiempo de visualización, finalización, nuevos seguidores); seguidores, ganados y perdidos por día, hasta 60 días atrás; audiencia por edad, género, país y ciudad (cuentas con 100 seguidores o más). Las visitas al perfil y los clics solo llegan en cuentas con registro de empresa completo.
-Qué no se obtiene: impresiones ni quién hizo cada pieza. El historial de seguidores anterior a 60 días no se puede recuperar.
+Qué agrega: alcance, favoritos, tiempo de visualización, finalización, seguidores ganados y perdidos por día, y audiencia por edad, género, país y ciudad (100 seguidores o más). Ninguna vía entrega impresiones ni quién hizo cada pieza.
 
 ### Publicar en TikTok desde la plataforma
 
