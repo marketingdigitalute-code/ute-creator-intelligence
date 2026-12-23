@@ -9,6 +9,7 @@ import { pageHead } from './shared.js';
 import { store } from '../core/store.js';
 import { byPlan, siblings, collapse, placeInDay } from '../core/plan-order.js';
 import { enableDrag } from '../ui/dragcal.js';
+import { bindQueue, canPublish, mountPublish, queueHtml } from './publish.js';
 
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const pad = (n) => String(n).padStart(2, '0');
@@ -170,7 +171,7 @@ function card(r, s, comp) {
     ${r.planned_time ? `<span class="pl-t">${esc(r.planned_time)}</span>` : ''}<span class="pl-f" style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}">${FORMAT_SHORT[r.format] || '·'}</span><span class="pl-n">${esc(r.title)}</span>${cc && cc[2] ? `<i class="pl-c" style="--cc:${cc[1]}" title="${cc[0]}">${cc[2]}</i>` : `<i class="pl-s" title="${st[0]}"></i>`}${n > 1 ? `<span class="pl-m">⧉ ${n} cuentas</span>` : ''}</button>`;
 }
 
-const TABS = () => (isStaffUser() ? [['inv', 'Calendarios'], ['cal', 'Calendario'], ['cum', 'Cumplimiento']] : [['inv', 'Mis calendarios'], ['cal', 'Calendario'], ['cum', 'Mi cumplimiento']]);
+const TABS = () => [...(isStaffUser() ? [['inv', 'Calendarios'], ['cal', 'Calendario'], ['cum', 'Cumplimiento']] : [['inv', 'Mis calendarios'], ['cal', 'Calendario'], ['cum', 'Mi cumplimiento']]), ...(canPublish() ? [['pub', 'Publicación']] : [])];
 /** Nombre visible de un calendario: el que le puso el creador, o "Calendario de <mes>". */
 const calName = (name, ym) => (name ? name : `Calendario de ${MONTHS[+ym.slice(5, 7) - 1]}`);
 
@@ -197,12 +198,14 @@ export const planView = {
         ${isStaff && crs.length ? `<select class="input sm" id="plCr" aria-label="Creador"><option value="">Todos los creadores</option>${crs.map((c) => `<option value="${esc(c.id)}" ${L.plCr === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>` : ''}
       </div>${L.plTab === 'cal' ? `<div class="cal-row pl-sum"><span><b>${monthPosts.length}</b> piezas en el mes${monthPosts.length < monthRows.length ? ` <span class="muted">(${monthRows.length} publicaciones contando cada cuenta)</span>` : ''}</span>${Object.entries(STATUS).filter(([k]) => ['idea', 'borrador', 'aprobado', 'publicado'].includes(k) || monthRows.some((r) => r.status === k)).map(([k, [l, c]]) => `<span><i class="dot" style="background:${c}"></i>${l} <b>${monthPosts.filter((r) => r.status === k).length}</b></span>`).join('')}</div>` : ''}</div>`;
     const tabs = `<div class="seg pl-tabs" role="tablist">${TABS().map(([k, l]) => `<button class="${L.plTab === k ? 'on' : ''}" data-pltab="${k}" role="tab">${l}${k === 'rev' && badge.rev ? ` <b class="pl-badge">${badge.rev}</b>` : ''}</button>`).join('')}</div>`;
+    if (L.plTab === 'pub') return `${pageHead('Planificación', sub, ctx, '')}${tabs}${queueHtml()}`;
     const body = L.plTab === 'inv' ? inventoryTab(ctx, allCals) : L.plTab === 'cum' ? complianceTab(ctx, monthRows) : calendarTab(ctx, monthRows, accs);
     return `${pageHead('Planificación', sub, ctx, acts)}${tabs}${guideHtml(ctx, all)}${filters}${body}`;
   },
   after(el, ctx) {
     const L = ctx.local; const s = ctx.state;
     const shift = (k) => { const [y, m] = L.plMonth.split('-').map(Number); const d = new Date(y, m - 1 + k, 1); L.plMonth = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; ctx.rerender(); };
+    if (L.plTab === 'pub') bindQueue(el, ctx);
     el.querySelector('#plPrev')?.addEventListener('click', () => shift(-1));
     el.querySelector('#plNext')?.addEventListener('click', () => shift(1));
     el.querySelector('#plToday')?.addEventListener('click', () => { L.plMonth = today().slice(0, 7); ctx.rerender(); });
@@ -562,12 +565,14 @@ function openEditor(ctx, r0) {
       <label class="pl-wide">Copy (texto de la publicación) <textarea class="input" name="copy" rows="5" maxlength="${max}" placeholder="Texto que acompaña la publicación, hashtags y menciones.">${esc(r.copy || '')}</textarea><span class="pl-hint"><span id="plCount">${(r.copy || '').length}</span> / <span id="plMax">${max}</span> caracteres</span></label>
       <label class="pl-wide">Guion <textarea class="input" name="script" rows="8" placeholder="Escenas, texto en pantalla, audio…">${esc(r.script || '')}</textarea>
         <span class="pl-hint"><button type="button" class="btn ghost sm" id="plTpl">Insertar plantilla de guion</button></span></label>
+      <div class="pl-wide" id="plPub"></div>
       ${!isNew && history(s, orig.id).length ? `<div class="pl-wide"><div class="small muted" style="font-weight:600">Historial</div>${histHtml(s, orig.id)}</div>` : ''}
       <div class="pl-wide row pl-actions pl-sticky">${!isNew ? '<button type="button" class="btn ghost danger" id="plDel">Eliminar</button>' : ''}<span style="flex:1"></span><button type="button" class="btn" data-close>Cancelar</button>
         <button class="btn primary" type="submit">Guardar</button>
         ${send ? `<button type="button" class="btn primary" id="plSend">${orig.status === 'cambios' ? 'Guardar y reenviar a revisión' : 'Guardar y enviar a revisión'}</button>` : ''}</div>
     </form>`;
     const f = m.el.querySelector('#plForm');
+    mountPublish(m.el.querySelector('#plPub'), { r, saved: () => (isNew ? null : (ctx.state.content_plan || []).find((x) => x.id === orig.id)), isDirty: () => dirty, touch: () => { dirty = true; } });
     const sync = () => { extra = readMulti(f).filter((id) => id !== f.account_id.value); const fd = new FormData(f); for (const [k, v] of fd.entries()) r[k] = v; r.platform = s.accounts.find((x) => x.id === r.account_id)?.platform || r.platform; };
     f.account_id.addEventListener('change', () => { sync(); draw(); });
     f.format.addEventListener('change', () => { sync(); draw(); });
@@ -586,7 +591,7 @@ function openEditor(ctx, r0) {
       const acc = s.accounts.find((x) => x.id === r.account_id);
       if (!acc) { toast('Elija una cuenta'); return null; }
       const row = { id: r.id, title: r.title.trim(), topic: (r.topic || '').trim() || null, account_id: acc.id, platform: acc.platform, unit_id: acc.unit_id || null, format: r.format || null, planned_date: r.planned_date, planned_time: r.planned_time || null,
-        funnel_stage: r.funnel_stage || null, status: (f.status.disabled ? orig.status : r.status) || 'idea', copy: r.copy || null, script: r.script || null, objective: (r.objective || '').trim() || null, idea: (r.idea || '').trim() || null, creator_id: (isStaff ? r.creator_id : (orig.creator_id || store.user.creator_id)) || null, calendar: r.calendar ?? (L.plCal || '') };
+        funnel_stage: r.funnel_stage || null, status: (f.status.disabled ? orig.status : r.status) || 'idea', copy: r.copy || null, script: r.script || null, objective: (r.objective || '').trim() || null, idea: (r.idea || '').trim() || null, creator_id: (isStaff ? r.creator_id : (orig.creator_id || store.user.creator_id)) || null, calendar: r.calendar ?? (L.plCal || ''), ...(canPublish() ? { media: r.media || [] } : {}) };
       const changed = !isNew && CONTENT.filter((k) => String(row[k] ?? '') !== String(orig[k] ?? ''));
       if (locked && changed.length) { row.status = 'en_revision'; row.submitted_at = new Date().toISOString(); }
       if (!row.id) delete row.id;
