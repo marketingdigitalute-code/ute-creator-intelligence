@@ -1,6 +1,6 @@
 # Conectores con Meta y TikTok
 
-Los conectores son funciones de servidor (Supabase Edge Functions). Cada día guardan una nueva "foto" de seguidores y de métricas por publicación, sin borrar las anteriores. Así se construye el histórico que las plataformas no conservan (Instagram solo entrega la demografía de la semana o del mes, y TikTok la de los últimos 60 días).
+Los conectores son funciones de servidor (Supabase Edge Functions). Cada día guardan una nueva "foto" de seguidores y de métricas por publicación, sin borrar las anteriores. Así se construye el histórico que las plataformas no conservan (Instagram solo entrega la demografía de la semana o del mes, y TikTok los seguidores de los últimos 60 días).
 
 > Seguridad: los tokens se guardan como **secretos de Supabase** o en la tabla `integration_credentials`, que ningún usuario puede leer. Nunca los pegue en un chat, en un correo, en `js/config.js` ni en el navegador.
 
@@ -15,7 +15,7 @@ Los conectores son funciones de servidor (Supabase Edge Functions). Cada día gu
    supabase link --project-ref <PROJECT_REF>
    supabase secrets set CRON_SECRET=<una cadena larga y aleatoria>
    supabase functions deploy meta-sync
-   supabase functions deploy tiktok-sync
+   supabase functions deploy tiktok-sync --no-verify-jwt
    supabase functions deploy tiktok-auth --no-verify-jwt
    ```
 3. Active las extensiones `pg_cron` y `pg_net` (Database > Extensions), edite `supabase/cron.sql` con su PROJECT_REF y CRON_SECRET y ejecútelo en SQL Editor. Meta se sincroniza cada 3 horas; TikTok, a las 06:15 de Ecuador.
@@ -41,25 +41,56 @@ Requisitos: las cuentas de Instagram deben ser **profesionales** (empresa o crea
 Qué se obtiene: seguidores diarios; ganados y perdidos (Instagram, cuentas con 100+ seguidores); por publicación: alcance, visualizaciones, me gusta, comentarios, compartidos, guardados, visitas al perfil, follows y tiempo de reproducción de reels; demografía de seguidores y de quienes interactuaron (edad, género, ciudad, país) cada lunes.
 Qué NO entrega Meta: impresiones de publicaciones de Instagram creadas desde julio 2024, guardados en Facebook, clics por publicación de Instagram, edad y género combinados.
 
-## TikTok API for Business
+## TikTok: estadísticas automáticas
 
-Requisitos: la cuenta de TikTok de UTE debe ser **Business Account**.
+Trae cada día lo que se publicó en cada cuenta de TikTok, con sus métricas, los seguidores y la audiencia. Solo lee. Las publicaciones entran en ARTI sin creador y se asignan en **Etiquetar publicaciones**.
 
-1. **Registro de desarrollador**: https://business-api.tiktok.com/portal > Become a developer (con la cuenta TikTok for Business de UTE).
-2. **Crear app**: My Apps > Create app. En "Redirect URL" ponga `https://<PROJECT_REF>.supabase.co/functions/v1/tiktok-auth`.
-3. **Permisos**: solicite el alcance de **TikTok Accounts** (datos orgánicos de la cuenta y de los videos). TikTok revisa la app; el plazo suele ser de días. Hasta que la aprueben, el conector no puede funcionar.
-4. **Secretos** (en su terminal):
-   ```
-   supabase secrets set TIKTOK_APP_ID=<app id> TIKTOK_APP_SECRET=<secret>
-   supabase secrets set TIKTOK_REDIRECT_URI=https://<PROJECT_REF>.supabase.co/functions/v1/tiktok-auth
-   supabase secrets set TIKTOK_STATE=<otra cadena aleatoria>
-   ```
-5. **Autorizar la cuenta**: abra el "Authorization URL" que muestra el portal para su app, agregue `&state=<TIKTOK_STATE>` y acepte con la cuenta Business de UTE. La página de confirmación mostrará el `open_id`.
-6. En la plataforma: Configuración > Cuentas > Editar la cuenta de TikTok, pegue el `open_id` como ID externo y active "Sincronizar por API".
-7. El token de acceso dura 24 horas; la función lo renueva sola con el token de actualización (válido aproximadamente un año). Si deja de funcionar, repita el paso 5.
+> Estado (23 dic 2026): probado con respuestas simuladas, no con claves reales. El portal de TikTok no se pudo leer directamente; los campos y pasos salen de copias de su documentación y de guías de terceros. Puede haber ajustes en la primera corrida.
 
-Qué se obtiene: seguidores diarios, visitas al perfil, por video: reproducciones, alcance, me gusta, comentarios, compartidos, favoritos, tiempo total y promedio, porcentaje de finalización, nuevos seguidores; audiencia por país y género.
-Qué NO entrega TikTok por esta API: seguidores perdidos (el neto se calcula con la diferencia diaria), ciudad y edad de la audiencia, impresiones.
+### 1. Pedir el acceso (lo aprueba TikTok)
+
+1. **Registro de desarrollador** en https://business-api.tiktok.com/portal con correo institucional y la web de la universidad (mismo dominio). Un Gmail puede ser motivo de rechazo.
+2. **Formulario "Accounts API Access Application Form"**: obligatorio desde el 20 de marzo de 2026, antes de enviar la app.
+3. **Crear la app** (My Apps > Create app):
+   - Redirect URL: `https://<PROJECT_REF>.supabase.co/functions/v1/tiktok-auth/` (con la barra final).
+   - Permiso: solo **TikTok Accounts**. Dentro de él se necesitan `user.info.basic`, `user.info.username`, `user.info.stats`, `user.insights`, `video.list` y `video.insights`. No pida permisos de publicación, comentarios ni anuncios.
+   - Suba un logo y no use la palabra "TikTok" en el nombre.
+   - Uso, texto sugerido: *"Internal analytics dashboard for Universidad UTE. It reads organic performance of the TikTok accounts owned by the university (posts, views, engagement, followers, audience) to report results. Read-only: it does not publish content or message users. Access is limited to the university marketing team."*
+4. Esperar la aprobación. La revisión de la app suele tardar 2 a 3 días hábiles; el plazo del formulario no está publicado.
+
+### 2. Guardar las claves
+
+En Supabase > Edge Functions > Secrets (nunca en el chat ni en el código):
+
+| Secreto | Valor |
+|---|---|
+| `TIKTOK_APP_ID` | App ID de la app aprobada |
+| `TIKTOK_APP_SECRET` | Secret de la app |
+| `TIKTOK_REDIRECT_URI` | La misma Redirect URL, idéntica y con la barra final |
+| `TIKTOK_STATE` | Una cadena larga inventada, solo letras y números |
+
+### 3. Desplegar las funciones
+
+Con la CLI: `supabase functions deploy tiktok-sync --no-verify-jwt` y `supabase functions deploy tiktok-auth --no-verify-jwt`. Desde el panel: pegar `supabase/dashboard/tiktok-auth.ts` y `supabase/dashboard/tiktok-sync.ts` y desactivar "Verify JWT" en ambas. `tiktok-sync` hace su propio control: solo la ejecutan un administrador o el programador. La corrida diaria (06:15 de Ecuador) está en `supabase/cron.sql`.
+
+### 4. Autorizar cada cuenta (una vez por cuenta)
+
+1. En My Apps > App Detail, copie "TikTok account holder authorization URL" y agregue `&state=<TIKTOK_STATE>` al final.
+2. Ábralo con la sesión de **esa** cuenta de TikTok y acepte. Para la siguiente cuenta, cambie de sesión y repita.
+3. La página dice "LISTO" con el nombre de la cuenta. ARTI la conecta sola, o la crea si no existía; en ese caso asígnele su facultad en Configuración > Cuentas.
+
+El permiso se renueva solo durante aproximadamente un año; después hay que volver a autorizar.
+
+### 5. Prueba
+
+1. Autorizar primero una sola cuenta.
+2. Configuración > Integraciones API > TikTok > **Sincronizar ahora**. En "Últimas ejecuciones" el estado debe ser `ok`, con el número de publicaciones.
+3. Comparar en TikTok Studio 3 publicaciones (vistas, me gusta, comentarios) y los seguidores. Es normal una diferencia pequeña: TikTok entrega estas cifras con 24 a 48 horas de retraso.
+4. Sincronizar otra vez: el número de publicaciones en ARTI no debe subir.
+5. Si todo cuadra, autorizar las demás cuentas.
+
+Qué se obtiene: publicaciones del último año (vistas, alcance, me gusta, comentarios, compartidos, favoritos, tiempo de visualización, finalización, nuevos seguidores); seguidores, ganados y perdidos por día, hasta 60 días atrás; audiencia por edad, género, país y ciudad (cuentas con 100 seguidores o más). Las visitas al perfil y los clics solo llegan en cuentas con registro de empresa completo.
+Qué no se obtiene: impresiones ni quién hizo cada pieza. El historial de seguidores anterior a 60 días no se puede recuperar.
 
 ### Publicar en TikTok desde la plataforma
 

@@ -231,7 +231,7 @@ create table if not exists activations (
 
 -- ---------- Integraciones (solo servidor) ----------
 create table if not exists integration_credentials (
-  id text primary key,              -- 'meta' | 'tiktok_business'
+  id text primary key,              -- 'meta' | 'tiktok:<open_id>' (una fila por cuenta)
   access_token text not null,
   refresh_token text,
   expires_at timestamptz,
