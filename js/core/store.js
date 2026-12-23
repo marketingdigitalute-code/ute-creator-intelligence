@@ -5,6 +5,7 @@
 // Ninguna operación de importación sobrescribe filas: solo inserta.
 // =====================================================================
 import { CONFIG } from '../config.js';
+import { formatFor, siblings } from './plan-order.js';
 
 export const COLLECTIONS = ['units', 'creators', 'creator_assignments', 'accounts', 'posts', 'post_metrics',
   'account_snapshots', 'audiences', 'campaigns', 'imports', 'sync_runs', 'post_comment_stats', 'comment_handling', 'content_plan', 'creator_accounts', 'plan_events', 'plan_briefs'];
@@ -105,10 +106,64 @@ export const store = {
     this.emit();
   },
   /** Planificación: crea o actualiza una pieza (es un plan de trabajo, se puede editar). */
-  /** Marca quién hizo el último cambio. Si la columna aún no existe en la base, se omite sin romper el guardado. */
-  _by(o) { return this._noUpdBy ? o : { ...o, updated_by_name: this.user.name || null }; },
+  /** Marca quién hizo el último cambio. Las columnas que aún no existen en la base se omiten sin romper el guardado. */
+  _missing: new Set(),
+  _by(o) { const r = { ...o, updated_by_name: this.user.name || null }; for (const c of this._missing) delete r[c]; return r; },
   async _planTry(fn) {
-    try { return await fn(); } catch (e) { if (!this._noUpdBy && /updated_by_name/.test(e.message || '')) { this._noUpdBy = true; return fn(); } throw e; }
+    for (;;) {
+      try { return await fn(); } catch (e) {
+        const c = ['updated_by_name', 'sort_order', 'multi_id'].find((k) => !this._missing.has(k) && (e.message || '').includes(k));
+        if (!c) throw e; this._missing.add(c);
+      }
+    }
+  },
+  /** ¿La base ya tiene esta columna de content_plan? (ver supabase/plan-multicuenta.sql) */
+  planHas(col) {
+    if (this.adapter?.kind !== 'supabase') return true;
+    const r = (this.state.content_plan || [])[0];
+    return !this._missing.has(col) && (!r || col in r);
+  },
+  /** Mueve u ordena piezas del calendario: solo cambia fecha y posición, nunca el contenido. Avisa a la pantalla una sola vez. */
+  async movePlans(patches) {
+    const before = new Map((this.state.content_plan || []).map((r) => [r.id, r])); const now = new Date().toISOString(); const done = new Map();
+    try {
+      for (const { id, ...p } of patches) {
+        if (!this.planHas('sort_order')) delete p.sort_order;
+        if (!Object.keys(p).length) continue;
+        const q = await this._planTry(async () => { const x = this._by({ ...p, updated_at: now }); if (this.adapter.kind === 'supabase') await this.adapter.update('content_plan', id, x); return x; });
+        done.set(id, q);
+      }
+    } finally {
+      this.state.content_plan = (this.state.content_plan || []).map((r) => (done.has(r.id) ? { ...r, ...done.get(r.id) } : r));
+      if (this.adapter.kind === 'local') await this.adapter.save('content_plan', this.state.content_plan);
+      this.emit();
+    }
+    for (const [id, q] of done) {
+      const old = before.get(id);
+      if (q.planned_date && old && q.planned_date !== old.planned_date) { try { await this.planEvent(id, 'editado', `fecha: ${old.planned_date} → ${q.planned_date}`); } catch (e) { console.warn('plan_events', e.message); } }
+    }
+  },
+  /** Guarda una publicación y su réplica en otras cuentas (una fila por cuenta). Devuelve { id, failed: [cuentas] }.
+   *  Las cuentas que se quitan de extraIds dejan de tener su réplica. */
+  async savePlanMulti(row, extraIds = []) {
+    const all = this.state.content_plan || []; const cur = row.id ? all.find((r) => r.id === row.id) : null;
+    const sib = cur ? siblings(all, cur).filter((r) => r.id !== cur.id) : [];
+    const want = [...new Set(extraIds)].filter((a) => a && a !== row.account_id);
+    if (!want.length && !sib.length) return { id: await this.savePlan(row), failed: [] };
+    if (!this.planHas('multi_id')) throw new Error('falta activar la opción multicuenta en la base de datos (supabase/plan-multicuenta.sql).');
+    const multi_id = want.length ? cur?.multi_id || crypto.randomUUID() : null;
+    const id = await this.savePlan({ ...row, multi_id });
+    if (want.length && !this.planHas('multi_id')) throw new Error('la pieza se guardó en una sola cuenta: falta activar la opción multicuenta en la base de datos (supabase/plan-multicuenta.sql).');
+    const failed = [];
+    const { id: _i, sort_order: _s, ...base } = row;
+    for (const accId of want) {
+      const a = this.state.accounts.find((x) => x.id === accId); const old = sib.find((r) => r.account_id === accId);
+      const rep = { ...base, account_id: accId, platform: a.platform, unit_id: a.unit_id || null, format: formatFor(a.platform, row.format), multi_id };
+      if (old) rep.id = old.id; else if (cur?.sort_order != null) rep.sort_order = cur.sort_order;
+      try { await this.savePlan(rep); } catch (e) { this._newId = null; failed.push(`${a.handle}: ${e.message}`); }
+    }
+    for (const r of sib) if (!want.includes(r.account_id)) { try { await this.deletePlan(r.id); } catch (e) { failed.push(e.message); } }
+    return { id, failed };
   },
   async savePlan(row) {
     const now = new Date().toISOString();

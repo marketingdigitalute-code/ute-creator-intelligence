@@ -61,6 +61,10 @@ Requisitos: la cuenta de TikTok de UTE debe ser **Business Account**.
 Qué se obtiene: seguidores diarios, visitas al perfil, por video: reproducciones, alcance, me gusta, comentarios, compartidos, favoritos, tiempo total y promedio, porcentaje de finalización, nuevos seguidores; audiencia por país y género.
 Qué NO entrega TikTok por esta API: seguidores perdidos (el neto se calcula con la diferencia diaria), ciudad y edad de la audiencia, impresiones.
 
+### Publicar en TikTok desde la plataforma
+
+El conector solo **lee** métricas; ARTI planifica, no publica. La API de publicación de TikTok (Content Posting API) deja en privado todo lo que sube una app sin auditar, y sus normas ponen como ejemplo no permitido una herramienta para subir contenido a cuentas propias o del equipo (https://developers.tiktok.com/doc/content-sharing-guidelines, revisado el 23 dic 2026).
+
 ## Cuentas personales de creadores
 
 Las APIs anteriores solo leen cuentas que UTE administra. Para medir las cuentas personales de los creadores hay dos caminos: (a) que cada creador comparta mensualmente sus reportes y se importen con la plantilla, o (b) que cada creador autorice la app (requiere un flujo de autorización por creador, no incluido en esta versión).
