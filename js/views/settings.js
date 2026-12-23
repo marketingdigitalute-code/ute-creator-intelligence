@@ -21,7 +21,7 @@ export const settings = {
     if (t === 'creadores') body = `${lock}<div class="card"><div class="row between"><h3>Creadores</h3>${admin ? '<button class="btn primary sm" id="addCreator">Agregar creador</button>' : ''}</div>
       ${table([{ key: 'n', label: 'Nombre', html: (c) => `<b>${esc(c.name)}</b> ${sourceBadge(c.source)}` }, { key: 'p', label: 'Publicaciones asignadas', get: (c) => s.posts.filter((x) => x.creator_id === c.id).length, kind: 'int' }, { key: 'u', label: 'Unidad vigente', get: (c) => unitName(s, creatorUnitAt(s, c.id, ymd(new Date()))) }, { key: 'h', label: 'Historial', html: (c) => s.creator_assignments.filter((a) => a.creator_id === c.id).map((a) => `<div class="small">${esc(unitName(s, a.unit_id))}: ${fmtDate(a.start_date)} → ${a.end_date ? fmtDate(a.end_date) : 'vigente'}</div>`).join('') }, { key: 'x', label: '', html: (c) => (admin ? `<button class="btn sm" data-reassign="${esc(c.id)}">Reasignar unidad</button>` : '') }], s.creators)}
       ${note('Reasignar cierra la asignación vigente y abre una nueva desde la fecha indicada. Las publicaciones anteriores conservan su unidad original.')}</div>`;
-    if (t === 'cuentas') body = `${lock}<div class="card"><h3>Cuentas sociales</h3>${table([{ key: 'h', label: 'Cuenta', html: (a) => `${platBadge(a.platform)} <b>${esc(a.handle)}</b> ${sourceBadge(a.source)}` }, { key: 'u', label: 'Unidad dueña', get: (a) => unitName(s, a.unit_id) }, { key: 'api', label: 'API', get: (a) => (a.api_enabled ? 'Sincroniza por API' : 'Solo importación') }, { key: 'x', label: '', html: (a) => (admin ? `<button class="btn sm" data-edit-acc="${esc(a.id)}">Editar</button>` : '') }], s.accounts)}
+    if (t === 'cuentas') body = `${lock}<div class="card"><div class="row between"><h3>Cuentas sociales</h3>${admin ? '<button class="btn primary sm" id="addAcc">Agregar cuenta</button>' : ''}</div>${table([{ key: 'h', label: 'Cuenta', html: (a) => `${platBadge(a.platform)} <b>${esc(a.handle)}</b> ${sourceBadge(a.source)}` }, { key: 'u', label: 'Unidad dueña', get: (a) => unitName(s, a.unit_id) }, { key: 'api', label: 'API', get: (a) => (a.api_enabled ? 'Sincroniza por API' : 'Solo importación') }, { key: 'x', label: '', html: (a) => (admin ? `<button class="btn sm" data-edit-acc="${esc(a.id)}">Editar</button>` : '') }], s.accounts)}
       ${note('Solo cuentas oficiales: UTE y facultades. Los creadores no tienen cuentas aquí: se asignan a cada publicación.')}</div>`;
     if (t === 'datos') {
       const bySource = (c) => Object.entries(s[c].reduce((m, r) => ((m[r.source || '—'] = (m[r.source || '—'] || 0) + 1), m), {})).map(([k, v]) => `${sourceBadge(k) || esc(k)} ${v}`).join(' ');
@@ -63,6 +63,7 @@ export const settings = {
     el.querySelectorAll('[data-edit-unit]').forEach((b) => b.addEventListener('click', () => unitForm(s.units.find((u) => u.id === b.dataset.editUnit), ctx)));
     el.querySelectorAll('[data-toggle-unit]').forEach((b) => b.addEventListener('click', safe(async () => { const u = s.units.find((x) => x.id === b.dataset.toggleUnit); await store.update('units', u.id, { active: u.active === false }); toast('Unidad actualizada.', 'ok'); })));
     el.querySelector('#addCreator')?.addEventListener('click', () => creatorForm(ctx));
+    el.querySelector('#addAcc')?.addEventListener('click', () => newAccountForm(ctx));
     el.querySelectorAll('[data-reassign]').forEach((b) => b.addEventListener('click', () => reassignForm(b.dataset.reassign, ctx)));
     el.querySelectorAll('[data-edit-acc]').forEach((b) => b.addEventListener('click', () => accountForm(s.accounts.find((a) => a.id === b.dataset.editAcc), ctx)));
     el.querySelector('#delDemo')?.addEventListener('click', safe(async () => { if (await confirmBox('Eliminar datos DEMO', 'Se eliminarán todas las filas marcadas como DEMO. Los datos importados o de API no se tocan.', 'Eliminar DEMO', true)) { await store.clearDemo(); toast('Datos DEMO eliminados.', 'ok'); } }));
@@ -116,6 +117,21 @@ function reassignForm(cid, ctx) {
       await store.insert('creator_assignments', [{ id: uid('as'), creator_id: cid, unit_id: unit, start_date: date, end_date: null, source: 'manual' }]);
       m.close(); toast('Creador reasignado; el histórico se conserva.', 'ok'); ctx.rerender();
     } catch (err) { toast(err.message, 'err'); }
+  };
+}
+/** Alta manual de una cuenta oficial (p. ej. TikTok sin API todavía) para poder planificar en ella. */
+function newAccountForm(ctx) {
+  const s = ctx.state;
+  const m = modal(`<div class="modal-head"><h2>Agregar cuenta</h2><button class="btn ghost" data-close>${ICONS.x}</button></div>
+    <form class="form" id="naf"><div class="grid g2"><div class="field"><label for="nap">Red</label><select class="input" id="nap">${Object.entries(PLATFORMS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></div>
+    <div class="field"><label for="nah">Nombre de la cuenta</label><input class="input" id="nah" required maxlength="80" placeholder="Ej.: ute_oficial"></div></div>
+    <div class="field"><label for="nau">Unidad dueña de la cuenta</label><select class="input" id="nau"><option value="">—</option>${s.units.map((u) => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('')}</select><span class="hint">Sirve para planificar en esa cuenta. No conecta la API ni pide claves.</span></div>
+    <div class="row" style="justify-content:flex-end"><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary">Guardar</button></div></form>`);
+  m.el.querySelector('#naf').onsubmit = async (e) => {
+    e.preventDefault(); const v = (q) => m.el.querySelector(q).value.trim(); const platform = v('#nap'), handle = v('#nah').replace(/^@/, '');
+    if (!handle) return toast('Escriba el nombre de la cuenta.', 'err');
+    if (s.accounts.some((a) => a.platform === platform && a.handle.replace(/^@/, '').toLowerCase() === handle.toLowerCase())) return toast('Esa cuenta ya existe.', 'err');
+    try { await store.insert('accounts', [{ id: uid('acc'), platform, handle, owner_type: 'institucional', unit_id: v('#nau') || null, creator_id: null, external_id: null, api_enabled: false, source: 'manual' }]); m.close(); toast('Cuenta agregada.', 'ok'); ctx.rerender(); } catch (err) { toast(err.message, 'err'); }
   };
 }
 function accountForm(a, ctx) {
