@@ -795,7 +795,7 @@ function weekSlides(s, rows, ym, headFor) {
       ${xs.map((r) => { const a = s.accounts.find((x) => x.id === r.account_id); const [yy, mm, dd] = r.planned_date.split('-');
         return `<tr style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}"><td class="pv-date"><b>${dd}/${mm}/${yy.slice(2)}</b><span>${DOW[weekdayOf(r.planned_date)]}</span>${r.planned_time ? `<small>${esc(r.planned_time)}</small>` : ''}</td>
           <td class="pv-obj">${esc(r.objective || '') || '<i class="na">Sin objetivo</i>'}</td>
-          <td class="pv-fmt">${fcode(r.format)}<span>${esc(FORMATS[r.format] || '')}</span>${a ? `<small>${esc(accTxt(s, r))}</small>` : ''}</td>
+          <td class="pv-fmt">${fcode(r.format)}<span>${esc(FORMATS[r.format] || '')}</span>${a ? `<small>${r._rows.length > 1 ? accLines(s, r).map(esc).join('<br>') : esc(a.handle)}</small>` : ''}</td>
           <td class="pv-idea"><b>${esc(r.title)}</b>${r.idea ? `<p>${multi(r.idea)}</p>` : ''}</td>
           <td class="pv-txt">${multi(r.script) || '<i class="na">Sin guion</i>'}</td>
           <td class="pv-txt pv-copy">${multi(r.copy) || '<i class="na">Sin copy</i>'}</td></tr>`; }).join('')}
