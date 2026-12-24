@@ -1,5 +1,5 @@
 // Publicación automática: archivos de la pieza, autorización del administrador y cola de publicaciones.
-import { esc, modal, toast, confirmBox } from '../ui/components.js';
+import { esc, modal, toast, confirmBox, PLAT_COLOR, ICONS } from '../ui/components.js';
 import { PLATFORMS, FORMATS } from '../core/analytics.js';
 import { store } from '../core/store.js';
 import { siblings } from '../core/plan-order.js';
@@ -55,8 +55,8 @@ export async function mountPublish(host, o) {
   // Se actualiza mientras se escribe: qué está listo y qué falta.
   const need = () => {
     const ul = host.querySelector('.pb-need'); if (!ul) return; const x = o.now(); const a = accOf(x.account_id); const w = checkPiece({ ...x, status: 'aprobado' }, a).warn;
-    const list = needList(x, a); host.firstElementChild.classList.toggle('is-dirty', o.isDirty()); host.querySelector('.pb-h').textContent = list.every((n) => n[1]) ? 'Lista para programar' : '¿Qué falta para publicarla?';
-    ul.innerHTML = `${list.map(([t, ok, why]) => `<li class="${ok ? 'ok' : ''}"><i>${ok ? '✓' : '○'}</i><b>${esc(t)}</b>${why ? ` <span>${esc(why)}</span>` : ''}</li>`).join('')}${w.map((t) => `<li class="pb-warn"><i>!</i><span>${esc(t)}</span></li>`).join('')}`;
+    const list = needList(x, a);
+    ul.innerHTML = `${list.map(([t, ok, why]) => `<li class="${ok ? 'ok' : ''}"><i>${ok ? '✓' : '○'}</i>${esc(t)}</li>`).join('')}${w.map((t) => `<li class="pb-warn"><i>!</i><span>${esc(t)}</span></li>`).join('')}`;
   };
   const one = () => r.media.length === 1 && o.now().format !== 'carrusel'; // un solo archivo: subir otro lo reemplaza
   const draw = async () => {
@@ -64,19 +64,23 @@ export async function mountPublish(host, o) {
     const saved = o.saved(); const rows = saved ? siblings(store.state.content_plan || [], saved) : [];
     const running = rows.some((x) => ['publicando', 'publicado', 'revisar'].includes(jobOf(store.state.publish_jobs, x.id)?.status));
     const line = (x) => {
-      const a = accOf(x.account_id); const j = jobOf(store.state.publish_jobs, x.id); const live = liveJob(store.state.publish_jobs, x); const c = checkPiece(x, a);
+      const j = jobOf(store.state.publish_jobs, x.id); const live = liveJob(store.state.publish_jobs, x);
       if (!isAuto(x.platform)) return tiktokLine(x);
-      if (live) return `<li><b>${esc(accName(x.account_id))}</b> ${chip(live)} <span class="small">${live.status === 'programado' ? `Sale el ${ecTime(live.scheduled_at)}. Autorizó ${esc(live.approved_by_name || 'un administrador')}.` : live.status === 'publicado' ? `${ecTime(live.published_at)} ${safeUrl(live.permalink) ? `<a href="${esc(live.permalink)}" target="_blank" rel="noopener">ver ↗</a>` : ''}` : esc(live.last_error || '')}</span>${store.isAdmin() ? jobActs(live) : ''}</li>`;
-      const past = c.stop.filter((t) => t !== 'La fecha y hora ya pasaron.').length === 0;
-      return `<li><b>${esc(accName(x.account_id))}</b> ${j && j.status !== 'publicado' ? `${chip(j.status === 'programado' ? { status: 'cancelado' } : j)} <span class="small">${esc(j.status === 'programado' ? 'La pieza cambió después de autorizarla' : j.last_error || '')}</span>` : ''}
-        <span class="small pb-saved">${c.stop.length ? `<span class="pb-no">${c.stop.map(esc).join(' ')}</span>` : 'Lista para programar.'}</span><span class="small muted pb-unsaved">Hay cambios sin guardar.</span>
-        ${store.isAdmin() && past ? `<span class="row pb-acts">${!c.stop.length ? `<button type="button" class="btn primary sm" data-pbgo="${esc(x.id)}">${staleJob(store.state.publish_jobs, x) ? 'Actualizar publicación' : 'Autorizar y programar'}</button>` : ''}<button type="button" class="btn sm" data-pbnow="${esc(x.id)}">Publicar ahora</button></span>` : ''}</li>`;
+      if (live) return `<li><b>${esc(accName(x.account_id))}</b> ${chip(live)} <span class="small">${live.status === 'programado' ? `${ecTime(live.scheduled_at)} · ${esc(live.approved_by_name || '')}` : live.status === 'publicado' ? `${ecTime(live.published_at)} ${safeUrl(live.permalink) ? `<a href="${esc(live.permalink)}" target="_blank" rel="noopener">ver ↗</a>` : ''}` : esc(live.last_error || '')}</span>${store.isAdmin() ? jobActs(live) : ''}</li>`;
+      return j && j.status !== 'publicado' ? `<li><b>${esc(accName(x.account_id))}</b> ${chip(j.status === 'programado' ? { status: 'cancelado' } : j)} <span class="small">${esc(j.status === 'programado' ? 'La pieza cambió después de autorizarla' : j.last_error || '')}</span></li>` : '';
     };
-    art.innerHTML = `<div class="qa-lab">Arte o video</div>${r.media.length ? `<div class="pb-ms">${mediaHtml(r.media, url, !running)}</div>` : ''}
-      ${running ? '' : `<label class="pb-drop ${busy ? 'is-busy' : ''}"><b>${busy || (one() ? 'Cambiar archivo' : r.media.length ? '+ Agregar otro archivo' : 'Suba aquí el arte o el video')}</b><span>Arrastre el archivo o haga clic para elegirlo. ${esc(NEEDS[o.now().format] || '')} Hasta 50 MB por archivo.</span><input type="file" accept="image/*,video/mp4,video/quicktime" multiple hidden ${busy ? 'disabled' : ''}></label>`}`;
-    host.innerHTML = `<div class="pb"><div class="small pb-h" style="font-weight:700"></div><ul class="pb-need"></ul>
-      ${rows.length ? `<div class="small" style="font-weight:700;margin-top:10px">Estado en cada cuenta</div>${isOn() ? '' : '<p class="small pb-warn">Está apagada. Un administrador la enciende en Configuración › Integraciones API.</p>'}
-        <ul class="pb-l">${rows.map(line).join('')}</ul>${store.isAdmin() ? '' : '<p class="small muted">Solo el administrador autoriza lo que se publica. Si cambia una pieza ya autorizada, tendrá que autorizarla otra vez.</p>'}` : ''}</div>`;
+    const autos = rows.filter((x) => isAuto(x.platform)); const live = autos.map((x) => liveJob(store.state.publish_jobs, x)).filter((j) => j?.status === 'programado'); const done = autos.some((x) => liveJob(store.state.publish_jobs, x)?.status === 'publicado');
+    const lines = rows.map(line).join('');
+    art.innerHTML = `${r.media.length ? `<div class="pb-ms ${r.media.length === 1 ? 'is-one' : ''}">${mediaHtml(r.media, url, !running)}</div>` : ''}
+      ${running ? '' : `<label class="pb-drop ${busy ? 'is-busy' : ''} ${r.media.length ? 'is-mini' : ''}">${r.media.length ? '' : ICONS.upload}<b>${busy || (one() ? 'Cambiar archivo' : r.media.length ? '+ Otro archivo' : 'Suba el arte o video')}</b>${r.media.length && !busy ? '' : `<span>${esc(NEEDS[o.now().format] || '')}</span>`}<input type="file" accept="image/*,video/mp4,video/quicktime" multiple hidden ${busy ? 'disabled' : ''}></label>`}`;
+    host.innerHTML = `<div class="pb ${live.length ? 'is-on' : ''}"><label class="sw"><input type="checkbox" role="switch" id="pbSw" ${live.length || done ? 'checked' : ''} ${o.turnOn && !running ? '' : 'disabled'}><i></i><span><b>Automatizado</b><small>${done ? 'Ya se publicó' : running ? 'Publicando' : live.length ? `Encendido · sale el ${ecTime(live[0].scheduled_at)}` : o.turnOn ? 'Apagado' : 'Lo enciende el administrador'}</small></span></label>
+      <ul class="pb-need"></ul>${lines ? `<ul class="pb-l">${lines}</ul>` : ''}</div>`;
+    const sw = host.querySelector('#pbSw'); sw.addEventListener('input', (e) => e.stopPropagation());
+    sw.addEventListener('change', async (e) => {
+      e.stopPropagation(); const on = sw.checked; sw.checked = !on; sw.disabled = true; // solo cambia cuando de verdad quedó programado o cancelado
+      if (on) await o.turnOn(); else { try { for (const j of live) await rpc('cancel_publish', { p_job: j.id }); toast('Automatización apagada: no saldrá', 'ok'); } catch (err) { toast(err.message, 'err'); } }
+      if (host.isConnected) draw();
+    });
     need();
     const drop = art.querySelector('.pb-drop'); const add = async (files) => {
       if (!files.length || r._busy) return; o.touch(); const swap = files.length === 1 && one();
@@ -89,30 +93,31 @@ export async function mountPublish(host, o) {
     art.querySelectorAll('[data-pbdel]').forEach((b) => b.addEventListener('click', () => { r.media = r.media.filter((_, i) => i !== +b.dataset.pbdel); o.touch(); draw(); }));
     art.querySelectorAll('[data-pbup]').forEach((b) => b.addEventListener('click', () => { const i = +b.dataset.pbup; const m = [...r.media]; [m[i - 1], m[i]] = [m[i], m[i - 1]]; r.media = m; o.touch(); draw(); }));
     bindTiktok(host, () => draw(), () => !r._busy && !o.isDirty());
-    host.querySelectorAll('[data-pbgo],[data-pbnow]').forEach((b) => b.addEventListener('click', () => authorize(rows.find((x) => x.id === (b.dataset.pbgo || b.dataset.pbnow)), !!b.dataset.pbnow)));
     bindJobActs(host, draw);
-  };
-  const authorize = async (x, now) => {
-    if (r._busy) return toast('Espere a que termine de subir el archivo.');
-    if (o.isDirty()) return toast('Guarde primero los cambios de la pieza y vuelva a abrirla.');
-    await askAuthorize([x], now); draw();
   };
   for (const ev of ['input', 'change']) o.form.addEventListener(ev, () => setTimeout(need)); // después de que el editor anote que hay cambios
   await draw(); await reload(); if (host.isConnected && !r._busy) draw();
 }
 
-/** Muestra lo que va a salir (y qué cambió, si ya estaba programado) y pide la autorización. rows: la misma pieza en una o varias cuentas. */
-export async function askAuthorize(rows, now = false) {
-  if (!isOn()) { toast('La publicación automática está apagada. Enciéndala en Configuración › Integraciones API.', 'err'); return; }
-  const x = rows[0]; const w = [...new Set(rows.flatMap((r) => checkPiece(r, accOf(r.account_id)).warn))]; const url = await links(x.media || []);
+/** Cuentas en grande: a quién pertenece el post. */
+export const whoHtml = (rows) => `<div class="pb-who">${rows.map((r) => { const a = accOf(r.account_id); return a ? `<div style="--pc:${PLAT_COLOR[a.platform]}"><small>${PLATFORMS[a.platform]}${isAuto(a.platform) ? '' : ' · a mano'}</small><b>${esc(a.handle)}</b></div>` : ''; }).join('')}</div>`;
+
+/** Resumen de lo que va a salir (cuentas, copy, arte y hora). Al aceptar se enciende y queda programado, en un solo paso.
+ *  rows: la misma pieza en una o varias cuentas. o.save: la guarda al aceptar y devuelve las filas guardadas (o null). o.manual: filas que van a mano. */
+export async function askAuthorize(rows, now = false, o = {}) {
+  const x = rows[0]; const w = [...new Set(rows.flatMap((r) => checkPiece({ ...r, status: 'aprobado' }, accOf(r.account_id)).warn))]; const url = await links(x.media || []);
   const old = !now && staleJob(store.state.publish_jobs, x); const diff = old ? changesSince(old, x, accName, (f) => FORMATS[f] || f) : [];
-  const names = rows.map((r) => esc(accName(r.account_id))).join('</b> y <b>');
-  const ok = await confirmBox(now ? 'Publicar ahora' : old ? '¿Actualizar la publicación programada?' : 'Autorizar y programar', `${old ? `<b>${esc(x.title)}</b> ya estaba programada y ${diff.length ? 'cambió' : 'se modificó'}. Mientras no la actualice, no saldrá.</p>${diff.length ? `<table class="tbl pb-diff"><thead><tr><th></th><th>Antes</th><th>Ahora</th></tr></thead><tbody>${diff.map((d) => `<tr>${d.map((t, i) => (i ? `<td>${esc(t)}</td>` : `<th>${esc(t)}</th>`)).join('')}</tr>`).join('')}</tbody></table>` : ''}<p>Saldrá ` : 'Se publicará '}en <b>${names}</b> como ${esc(FORMATS[x.format] || x.format)} ${now ? '<b>en los próximos minutos</b>' : `el <b>${ecTime(planInstant(x))}</b>`}, a la vista de todos.</p>
-    <div class="pb-ms">${mediaHtml(x.media || [], url, false)}</div><div class="pb-cap">${x.format === 'historia' ? '<i class="muted">Las historias salen sin texto.</i>' : esc(x.copy || '(sin texto)')}</div>${w.length ? `<p class="small pb-warn">${w.map(esc).join(' ')}</p>` : ''}<p class="small muted">Si alguien cambia el texto, el archivo, la cuenta o la hora, se detiene y ARTI pregunta si quiere actualizarla.`, now ? 'Publicar ahora' : old ? 'Sí, actualizar' : 'Autorizar');
-  if (!ok) { if (old) toast('Quedó sin programar. Puede actualizarla en Planificación › Publicación.'); return; }
+  const held = isOn() ? 0 : (store.state.publish_jobs || []).filter((j) => j.status === 'programado' && !rows.some((r) => r.id === j.plan_id)).length;
+  const ok = await confirmBox(now ? 'Publicar ahora' : old ? '¿Actualizar la publicación?' : '¿Seguro que quiere automatizarlo?', `${old ? `<b>${esc(x.title)}</b> ya estaba programada y ${diff.length ? 'cambió' : 'se modificó'}. Mientras no la actualice, no saldrá.` : now ? 'Sale <b>en los próximos minutos</b>, a la vista de todos.' : 'Saldrá solo, a la vista de todos.'}</p>
+    ${diff.length ? `<table class="tbl pb-diff"><thead><tr><th></th><th>Antes</th><th>Ahora</th></tr></thead><tbody>${diff.map((d) => `<tr>${d.map((c, i) => (i ? `<td>${esc(c)}</td>` : `<th>${esc(c)}</th>`)).join('')}</tr>`).join('')}</tbody></table>` : ''}
+    ${whoHtml([...rows, ...(o.manual || [])])}<p class="pb-when">${now ? 'Ahora' : ecTime(planInstant(x))} · ${esc(FORMATS[x.format] || x.format)}</p>
+    <div class="pb-ms">${mediaHtml(x.media || [], url, false)}</div><div class="pb-cap">${x.format === 'historia' ? '<i class="muted">Las historias salen sin texto.</i>' : esc(x.copy || '(sin texto)')}</div>${w.length ? `<p class="small pb-warn">${w.map(esc).join(' ')}</p>` : ''}${held ? `<p class="small pb-warn">La automatización estaba detenida: al aceptar también se ${held === 1 ? 'reanuda 1 publicación que quedó programada' : `reanudan ${held} publicaciones que quedaron programadas`}.</p>` : ''}<p>`, now ? 'Publicar ahora' : old ? 'Sí, actualizar' : 'Sí, automatizar');
+  if (!ok) { if (old && !o.save) toast('Quedó sin programar. Puede actualizarla en Planificación › Publicación.'); return false; }
   const bad = [];
+  try { if (o.save) { rows = await o.save(); if (!rows) return false; } if (!isOn()) await rpc('set_publishing', { p_on: true }); } catch (e) { toast(`No se pudo programar: ${e.message}`, 'err'); return false; }
   for (const r of rows) try { await rpc('authorize_publish', { p_plan: r.id, p_caption: r.copy || '', p_media: r.media || [], p_key: planKey(r), p_now: now }); } catch (e) { bad.push(`${accName(r.account_id)}: ${e.message}`); }
-  if (bad.length) toast(bad.join(' · '), 'err'); else toast(now ? 'En cola: sale en los próximos minutos' : old ? 'Publicación actualizada' : 'Programada', 'ok');
+  if (bad.length) toast(bad.join(' · '), 'err'); else toast(now ? 'En cola: sale en los próximos minutos' : old ? 'Publicación actualizada' : `Automatizada: sale el ${ecTime(planInstant(x))}`, 'ok');
+  return true;
 }
 
 // Vigila los cambios hechos en esta pantalla (editor, arrastre o deshacer) sobre piezas que ya estaban programadas.
@@ -165,8 +170,8 @@ export function queueHtml() {
   const item = (j) => { const r = plan.get(j.plan_id); return `<li><b>${ecTime(j.status === 'publicado' ? j.published_at : j.scheduled_at)}</b> ${chip(j)} <span>${esc(accName(j.account_id))} · ${esc(FORMATS[j.format] || j.format)} · ${esc(r?.title || j.caption.slice(0, 60) || 'Pieza eliminada')}</span>
     ${safeUrl(j.permalink) ? `<a href="${esc(j.permalink)}" target="_blank" rel="noopener">ver ↗</a>` : ''}${r ? ` <button class="btn ghost sm" data-plan="${esc(r.id)}">Abrir pieza</button>` : ''}${j.last_error ? `<span class="small pb-no">${esc(j.last_error)}</span>` : ''}${store.isAdmin() ? jobActs(j) + (r && staleJob(jobs, r) ? (() => { const no = checkPiece(r, accOf(r.account_id)).stop; return no.length ? `<span class="small pb-no">${no.map(esc).join(' ')}</span>` : `<button class="btn primary sm" data-pbupd="${esc(r.id)}">Actualizar</button>`; })() : '') : ''}</li>`; };
   const box = (t, xs, none) => `<div class="card" style="margin-top:14px"><h3>${t}${xs.length ? ` (${xs.length})` : ''}</h3>${xs.length ? `<ul class="pb-l">${xs.map(item).join('')}</ul>` : `<p class="small muted">${none}</p>`}</div>`;
-  return `${isOn() ? '' : '<div class="pl-note warn"><div><b>La publicación automática está apagada.</b> No saldrá nada hasta que un administrador la encienda en Configuración › Integraciones API.</div></div>'}
-    ${readyHtml()}${box('Necesitan atención', by(['revisar', 'error', 'cancelado'], -1).slice(0, 30), 'Nada pendiente.')}${box('Programadas', by(['programado', 'publicando']), 'No hay publicaciones programadas. Abra una pieza aprobada, suba el arte y pulse "Autorizar y programar".')}${box('Publicadas', by(['publicado'], -1, 'published_at').slice(0, 30), 'Todavía no se ha publicado nada desde ARTI.')}`;
+  return `${isOn() ? '' : (store.state.publish_jobs || []).some((j) => j.status === 'programado') ? '<div class="pl-note warn"><div><b>La automatización está detenida.</b> Lo programado no saldrá hasta que un administrador la reanude en Configuración › Integraciones API o automatice otra pieza.</div></div>' : ''}
+    ${readyHtml()}${box('Necesitan atención', by(['revisar', 'error', 'cancelado'], -1).slice(0, 30), 'Nada pendiente.')}${box('Programadas', by(['programado', 'publicando']), 'No hay publicaciones programadas. Abra una pieza aprobada, suba el arte y encienda "Automatizado".')}${box('Publicadas', by(['publicado'], -1, 'published_at').slice(0, 30), 'Todavía no se ha publicado nada desde ARTI.')}`;
 }
 export function bindQueue(el, ctx) {
   bindJobActs(el, () => ctx.rerender()); bindReady(el, ctx); bindTiktok(el, () => ctx.rerender());
@@ -177,15 +182,15 @@ export function bindQueue(el, ctx) {
 export function publishCard() {
   if (!canPublish()) return '';
   const st = store.state.publish_settings[0]; const dis = store.isAdmin() ? '' : 'disabled';
-  return `<div class="card" style="margin-top:14px"><h3>Publicación automática (Instagram y Facebook)</h3><p class="small muted">Publica a su hora solo las piezas que un administrador autorizó. Apagarla detiene de inmediato todo lo que aún no empezó a salir.</p>
-    <p class="small">Estado: <b>${st.enabled ? 'Encendida' : 'Apagada'}</b>${st.updated_by_name ? ` · último cambio: ${esc(st.updated_by_name)}, ${ecTime(st.updated_at)}` : ''}</p>
-    <div class="row"><button class="btn sm" id="pbCheck" ${dis}>Revisar conexión</button><button class="btn sm ${st.enabled ? 'danger' : 'primary'}" id="pbToggle" ${dis}>${st.enabled ? 'Apagar' : 'Encender'}</button></div><div id="pbRes" class="small" style="margin-top:8px"></div></div>`;
+  return `<div class="card" style="margin-top:14px"><h3>Publicación automática (Instagram y Facebook)</h3><p class="small muted">No hay que encender nada aquí: cada pieza se automatiza desde Planificación y solo sale lo que un administrador aceptó. Detener todo frena de inmediato lo que aún no empezó a salir.</p>
+    <p class="small">Estado: <b>${st.enabled ? 'Activa' : 'Sin actividad'}</b>${st.updated_by_name ? ` · último cambio: ${esc(st.updated_by_name)}, ${ecTime(st.updated_at)}` : ''}</p>
+    <div class="row"><button class="btn sm" id="pbCheck" ${dis}>Revisar conexión</button><button class="btn sm ${st.enabled ? 'danger' : ''}" id="pbToggle" ${dis} ${st.enabled || (store.state.publish_jobs || []).some((j) => j.status === 'programado') ? '' : 'hidden'}>${st.enabled ? 'Detener todo' : 'Reanudar lo programado'}</button></div><div id="pbRes" class="small" style="margin-top:8px"></div></div>`;
 }
 export function bindPublishCard(el, ctx) {
   el.querySelector('#pbToggle')?.addEventListener('click', async () => {
     const on = !isOn();
-    if (on && !(await confirmBox('Encender la publicación automática', 'Desde ahora, las piezas que un administrador autorice se publicarán solas en las cuentas reales, a la hora planificada.', 'Encender'))) return;
-    try { await rpc('set_publishing', { p_on: on }); toast(on ? 'Encendida' : 'Apagada', 'ok'); } catch (e) { toast(e.message, 'err'); } ctx.rerender();
+    if (on && !(await confirmBox('Reanudar lo programado', 'Las piezas que ya estaban programadas volverán a salir solas en las cuentas reales, a su hora.', 'Reanudar'))) return;
+    try { await rpc('set_publishing', { p_on: on }); toast(on ? 'Reanudada' : 'Detenida: no saldrá nada', 'ok'); } catch (e) { toast(e.message, 'err'); } ctx.rerender();
   });
   el.querySelector('#pbCheck')?.addEventListener('click', async (e) => {
     const b = e.currentTarget, out = el.querySelector('#pbRes'); b.disabled = true; out.textContent = 'Consultando a Meta…';

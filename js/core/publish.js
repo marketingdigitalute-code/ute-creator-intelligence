@@ -35,8 +35,8 @@ export function changesSince(j, r, accName = (x) => x, fmtName = (x) => x) {
 
 /** Lo que pide la red para cada tipo de post. */
 export const NEEDS = {
-  imagen: '1 imagen JPG o PNG, entre vertical 4:5 y horizontal 1.91:1.', carrusel: 'De 2 a 10 archivos, en el orden en que se verán. En Facebook, solo imágenes.',
-  reel: '1 video MP4 o MOV vertical 9:16, de 3 a 90 segundos.', video: '1 video MP4 o MOV de 3 a 90 segundos. Instagram y Facebook lo publican como reel.', historia: '1 imagen o 1 video vertical 9:16 de hasta 60 segundos. Sale sin copy.', tiktok: '1 video MP4 o MOV vertical 9:16.',
+  imagen: '1 imagen, de 4:5 a 1.91:1', carrusel: 'De 2 a 10 archivos',
+  reel: '1 video 9:16, de 3 a 90 s', video: '1 video, de 3 a 90 s', historia: '1 imagen o video 9:16, hasta 60 s', tiktok: '1 video 9:16',
 };
 /** Lista de lo que ya tiene y lo que le falta a una pieza para salir: [[qué, listo, detalle]]. */
 export function needList(r, acc, now = new Date()) {
