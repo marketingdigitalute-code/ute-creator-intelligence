@@ -103,7 +103,7 @@ Publica a su hora las piezas de Planificación que un administrador autorizó. T
 > Estado (23 dic 2026): probado con respuestas simuladas de Meta y las reglas en una base de prueba. **Aún no se ha publicado nada real.** Los pasos salen de la documentación de Meta: [Instagram](https://developers.facebook.com/docs/instagram-platform/content-publishing/), [Reels de Facebook](https://developers.facebook.com/docs/video-api/guides/reels-publishing), [fotos de Facebook](https://developers.facebook.com/docs/graph-api/reference/page/photos/).
 
 Cómo protege las cuentas:
-- Solo un **administrador** autoriza, y solo piezas en estado "Aprobado". Un analista o un creador no puede, aunque manipule la app.
+- Automatizan el **administrador** y los usuarios con permiso (Configuración > Usuarios), sin otra revisión. Un creador solo en sus cuentas asignadas, aunque manipule la app. Los usuarios nuevos empiezan sin permiso.
 - Se autoriza una copia exacta. Si cambian el texto, el archivo, la cuenta, el formato o la hora, se detiene. Si el cambio lo hace un administrador, ARTI le pregunta en el momento si quiere actualizarla, con el antes y el ahora; si lo hace un creador, el administrador ve el aviso en Planificación.
 - ARTI guarda la cola: hasta la hora de salida la pieza no existe en Meta Business Suite, así que nadie puede cambiarla allí. Lo programado directamente en Business Suite no se ve en ARTI.
 - Si la red no confirma si algo salió, no se repite: queda en "Revisar en la red" para que una persona lo mire.
@@ -111,7 +111,7 @@ Cómo protege las cuentas:
 - Cada pieza nace sin automatizar. **Detener todo** en Configuración frena lo que aún no empezó a salir.
 
 Instalación (una vez):
-1. **Base de datos**: ejecute `supabase/auto-publish.sql` en SQL Editor.
+1. **Base de datos**: ejecute `supabase/auto-publish.sql` y después `supabase/creators-publish.sql` en SQL Editor.
 2. **Función**: cree la función `auto-publish` con `supabase/dashboard/auto-publish.ts` y desactive "Verify JWT" (hace su propio control). Con la CLI: `supabase functions deploy auto-publish --no-verify-jwt`.
 3. **Token**: la app de ARTI es "UTE Creator Intelligence" (ID 1143645718577634) y no está en el portafolio de la UTE, por eso no aparece en "Usuarios del sistema". Genere el token en el Explorador de Graph con esa app y extiéndalo en el Depurador (dura unos 60 días). Permisos: `instagram_basic`, `instagram_content_publish`, `pages_show_list`, `pages_read_engagement`, `pages_manage_posts` y `business_management`. Guárdelo como secreto `META_PUBLISH_TOKEN`. El de métricas (`META_ACCESS_TOKEN`) no se toca. Para Instagram, Meta también menciona `ads_management` y `ads_read` cuando el acceso a la página viene del Business Manager; agréguelos solo si la prueba los pide, porque dan acceso a la pauta.
 4. **Revisar conexión** en Configuración > Integraciones API: muestra permisos y cuentas sin publicar.
@@ -119,7 +119,7 @@ Instalación (una vez):
 
 (probable) Como la app solo maneja cuentas propias, basta el acceso estándar y no hace falta la revisión de Meta. Lo confirma la primera publicación.
 
-En la pieza, "Lo que se publica" reúne red, cuenta, tipo, archivo, copy, día y hora, y dice qué falta según lo que pide Meta ([Instagram](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media), [Reels de Facebook](https://developers.facebook.com/documentation/video-api/guides/reels-publishing), revisado el 24 dic 2026). Título, pilar, idea, guion y objetivo son apoyo interno y nunca se envían. El interruptor **Automatizado**, al final de la pieza y solo para administradores, muestra cuentas, copy, arte y hora; al aceptar guarda, aprueba, enciende y programa. Al apagarlo se cancela. Si todo estaba detenido y quedaban piezas en cola, el resumen avisa que también se reanudan. No se pueden elegir días ni horas pasados.
+En la pieza, "Lo que se publica" reúne red, cuenta, tipo, archivo, copy, día y hora, y dice qué falta según lo que pide Meta ([Instagram](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media), [Reels de Facebook](https://developers.facebook.com/documentation/video-api/guides/reels-publishing), revisado el 24 dic 2026). Título, pilar, idea, guion y objetivo son apoyo interno y nunca se envían. El interruptor **Automatizado**, al final de la pieza, muestra cuentas, copy, arte y hora; al aceptar guarda, aprueba, enciende y programa. Al apagarlo se cancela. Si todo estaba detenido y quedaban piezas en cola, el resumen avisa que también se reanudan. El reloj solo ofrece desde 10 minutos en adelante, en hora de Ecuador.
 
 Qué admite: post, carrusel (2 a 10) y reel en ambas redes; historias solo en Instagram. Las imágenes se convierten a JPG. Los videos deben ser MP4 o MOV y, en el plan gratuito de Supabase, de hasta 50 MB. Los archivos se borran de ARTI 7 días después de publicarse, salvo que otra pieza los use; la publicación sigue en la red. No admite música de la biblioteca de Instagram, etiquetas de producto ni colaboradores.
 

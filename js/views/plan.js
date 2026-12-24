@@ -7,7 +7,7 @@ import { esc, ICONS, modal, toast, confirmBox, PLAT_COLOR, isNum } from '../ui/c
 import { PLATFORMS, FORMATS, FORMAT_COLOR, FORMAT_SHORT, FUNNEL, WEEKDAYS, weekdayOf } from '../core/analytics.js';
 import { pageHead } from './shared.js';
 import { store } from '../core/store.js';
-import { needList, planInstant } from '../core/publish.js';
+import { firstSlot, needList, planInstant, slots } from '../core/publish.js';
 import { byPlan, siblings, collapse, formatFor, placeInDay } from '../core/plan-order.js';
 import { enableDrag } from '../ui/dragcal.js';
 import { bindQueue, canPublish, mountPublish, whoHtml, queueHtml, updateNotice, watchPublish } from './publish.js';
@@ -215,7 +215,7 @@ export const planView = {
     el.querySelector('#plAcc')?.addEventListener('change', (e) => { L.plAcc = e.target.value || null; ctx.rerender(); });
     el.querySelector('#plCal')?.addEventListener('change', (e) => { L.plCal = e.target.value === '__all' ? null : e.target.value; ctx.rerender(); });
     el.querySelector('#plCr')?.addEventListener('change', (e) => { L.plCr = e.target.value || null; ctx.rerender(); });
-    el.querySelector('#plNew')?.addEventListener('click', () => { const d = L.plMonth <= today().slice(0, 7) ? today() : `${L.plMonth}-01`; if (canPublish() && store.isAdmin()) openEditor(ctx, { planned_date: d }); else quickAdd(ctx, d); }); // el administrador llega directo a subir y automatizar
+    el.querySelector('#plNew')?.addEventListener('click', () => { const d = L.plMonth <= today().slice(0, 7) ? today() : `${L.plMonth}-01`; if (canPublish() && store.canAutomate()) openEditor(ctx, { planned_date: d }); else quickAdd(ctx, d); }); // directo a subir y automatizar
     el.querySelector('#plNewCal')?.addEventListener('click', () => newCalendar(ctx));
     el.querySelector('#plNewCal2')?.addEventListener('click', () => newCalendar(ctx));
     el.querySelector('#plBrief')?.addEventListener('click', () => { const cr = scopeCr(L); if (isStaffUser() && !cr) { toast('Elija primero un creador en el filtro'); return; } openBrief(ctx, cr, L.plMonth); });
@@ -547,7 +547,7 @@ function openEditor(ctx, r0) {
     const b = a ? bestHours(ctx, a.id, r.format) : null;
     const maxOf = () => Math.min(...[r.platform, ...extra.map((id) => s.accounts.find((x) => x.id === id)?.platform)].map((p) => COPY_MAX[p] || 2200)); const max = maxOf();
     const st = STATUS[orig.status] || STATUS.idea;
-    const send = false; const canProg = canPublish() && store.isAdmin() && orig.status !== 'publicado';
+    const send = false; const canProg = canPublish() && store.canAutomate() && orig.status !== 'publicado';
     const cc = comp && COMP[comp.k];
     m.el.innerHTML = `<div class="modal-head"><h2>${isNew ? 'Nueva pieza' : 'Editar pieza'} ${!isNew ? `<span class="pl-st" style="--sc:${st[1]}">${st[0]}</span>` : ''}</h2><button class="btn ghost" data-close aria-label="Cerrar">${ICONS.x}</button></div>
     ${!isNew ? (() => { const lt = lastTouch(s, [orig]); return lt ? `<p class="small muted pl-lastmod">Última modificación: ${when(lt.at)}${lt.by ? ` por ${esc(lt.by)}` : ''}${orig.created_by_name ? ` · creada por ${esc(orig.created_by_name)}` : ''}</p>` : ''; })() : ''}
@@ -565,7 +565,7 @@ function openEditor(ctx, r0) {
         <label><span class="ed-l">${ICONS.file} Copy <i><span id="plCount">${(r.copy || '').length}</span>/<span id="plMax">${max}</span></i></span><textarea class="input" name="copy" rows="7" maxlength="${max}" placeholder="${r.format === 'historia' ? 'Las historias salen sin copy' : 'Se publica tal cual lo escriba aquí'}">
 ${esc(r.copy || '')}</textarea></label>
         <div class="ed-dt"><label><span class="ed-l">${ICONS.calendar} Día</span><input class="input" type="date" name="planned_date" required value="${esc(r.planned_date || '')}"></label>
-        <label><span class="ed-l">${ICONS.clock} Hora</span><input class="input" type="time" name="planned_time" value="${esc(r.planned_time || '')}"></label></div>
+        <label><span class="ed-l">${ICONS.clock} Hora</span><span class="ed-h"><select class="input" id="plH" aria-label="Hora"></select><select class="input" id="plM" aria-label="Minutos"></select></span><input type="hidden" name="planned_time" value="${esc(r.planned_time || '')}"></label></div>
         ${b && b.hours.length ? `<span class="pl-hint" title="Horas con mejor resultado en esta cuenta">Mejores: ${b.hours.map((h) => `<button type="button" class="pill p-hi" data-hour="${pad(h.h)}:00">${pad(h.h)}:00</button>`).join(' ')}</span>` : ''}<p class="pb-no" id="plPast" role="alert"></p>
         <label><span class="ed-l">${ICONS.tag} Pilar</span><input class="input" name="topic" list="plTopics" maxlength="60" value="${esc(r.topic || '')}" placeholder="Elegir o escribir…"><datalist id="plTopics">${topicsOf(s).map((t) => `<option value="${esc(t)}">`).join('')}</datalist>${(() => { const bp = (briefOf(s, r.creator_id || store.user.creator_id || '', (r.planned_date || '').slice(0, 7))?.pillars || PILLARS_DEFAULT).map((p) => p.name); return `<span class="pl-hint">${bp.map((n) => `<button type="button" class="pill ${r.topic === n ? 'p-hi' : ''}" data-pillar="${esc(n)}">${esc(n)}</button>`).join(' ')}</span>`; })()}</label></div></div>
       <details class="pl-wide ed-more"><summary>Más datos internos</summary><div class="pl-form">
@@ -590,21 +590,29 @@ ${esc(r.copy || '')}</textarea></label>
     const drafted = () => { const x = cur(); const all = [x, ...readMulti(f).filter((id) => id !== x.account_id).map((id) => { const a = s.accounts.find((y) => y.id === id); return { ...x, id: sib0.find((y) => y.account_id === id)?.id, account_id: id, platform: a.platform, format: formatFor(a.platform, x.format) }; })]; return all; };
     const who = () => { m.el.querySelector('#plWho').innerHTML = f.account_id.value ? whoHtml(drafted()) : '<p class="small pb-no">Elija la cuenta.</p>'; };
     who(); f.addEventListener('change', who);
-    // No se puede elegir un momento que ya pasó. Las piezas viejas se pueden corregir mientras no se les cambie la fecha.
+    // El reloj solo ofrece desde 10 minutos en adelante. Una pieza vieja conserva su fecha mientras no se la cambie.
+    const [hh, mm] = [m.el.querySelector('#plH'), m.el.querySelector('#plM')]; const h12 = (h) => `${+h % 12 || 12} ${+h < 12 ? 'a. m.' : 'p. m.'}`;
     const times = () => {
-      const moved = isNew || f.planned_date.value !== (orig.planned_date || '') || f.planned_time.value !== (orig.planned_time || ''); const past = (h) => planInstant({ planned_date: f.planned_date.value, planned_time: h }) < new Date();
-      f.planned_date.min = moved ? today() : ''; const d = f.planned_date.value; f.planned_date.setCustomValidity(moved && d && d < today() ? 'Ese día ya pasó.' : '');
-      f.planned_time.setCustomValidity(moved && d === today() && f.planned_time.value && past(f.planned_time.value) ? 'Esa hora ya pasó.' : '');
-      m.el.querySelectorAll('[data-hour]').forEach((bt) => { bt.disabled = !!d && past(bt.dataset.hour); });
-      const e = [f.planned_date, f.planned_time].map((i) => i.validationMessage).find((x) => /ya pasó/.test(x)); m.el.querySelector('#plPast').textContent = e || '';
+      const t0 = firstSlot(); const kept = !isNew && f.planned_date.value === orig.planned_date; const old = kept && orig.planned_date < t0.date;
+      f.planned_date.min = old ? orig.planned_date : t0.date;
+      if (!old && f.planned_date.value && f.planned_date.value < t0.date) { f.planned_date.value = t0.date; toast('Ese día ya pasó. Puse el primero disponible.'); }
+      const d = f.planned_date.value || t0.date; const [ch, cm] = (f.planned_time.value || ':').split(':'); const own = kept && f.planned_time.value === (orig.planned_time || '') ? [ch, cm] : null;
+      const hs = slots(d).hours; if (own?.[0] && !hs.includes(ch)) hs.unshift(ch); const h = hs.includes(ch) ? ch : '';
+      const ms = h ? slots(d, h).minutes : []; if (own?.[1] && !ms.includes(cm)) ms.unshift(cm); const mi = h && (ms.includes(cm) ? cm : ms[0] || '');
+      hh.innerHTML = `<option value="">Hora</option>${hs.map((x) => `<option value="${x}" ${x === h ? 'selected' : ''}>${h12(x)}</option>`).join('')}`;
+      mm.innerHTML = h ? ms.map((x) => `<option value="${x}" ${x === mi ? 'selected' : ''}>:${x}</option>`).join('') : '<option value="">Min</option>'; mm.disabled = !h;
+      f.planned_time.value = h && mi ? `${h}:${mi}` : '';
+      m.el.querySelectorAll('[data-hour]').forEach((bt) => { bt.disabled = !slots(d, bt.dataset.hour.slice(0, 2)).minutes.includes('00'); });
+      const gone = f.planned_time.value && planInstant({ planned_date: d, planned_time: f.planned_time.value }) < new Date(); m.el.querySelector('#plPast').textContent = gone ? 'Ese momento ya pasó. Elija otro para automatizar.' : '';
     };
-    times(); for (const i of [f.planned_date, f.planned_time]) { i.addEventListener('input', times); i.addEventListener('change', times); }
+    const pick = () => { f.planned_time.value = hh.value ? `${hh.value}:${mm.value || '00'}` : ''; times(); };
+    times(); f.planned_date.addEventListener('change', times); hh.addEventListener('change', pick); mm.addEventListener('change', pick);
     bindPlatforms(f, ctx, () => f.format.value, (k) => { f.format.value = k; });
     f.account_id.addEventListener('change', () => { sync(); draw(); });
     f.format.addEventListener('change', () => { sync(); draw(); });
     f.querySelector('.ml-box').addEventListener('change', () => { sync(); f.copy.maxLength = maxOf(); m.el.querySelector('#plMax').textContent = maxOf(); });
     f.copy.addEventListener('input', () => { m.el.querySelector('#plCount').textContent = f.copy.value.length; });
-    m.el.querySelectorAll('[data-hour]').forEach((bt) => bt.addEventListener('click', () => { f.planned_time.value = bt.dataset.hour; dirty = true; f.planned_time.dispatchEvent(new Event('change', { bubbles: true })); }));
+    m.el.querySelectorAll('[data-hour]').forEach((bt) => bt.addEventListener('click', () => { f.planned_time.value = bt.dataset.hour; dirty = true; times(); f.dispatchEvent(new Event('change')); }));
     m.el.querySelectorAll('[data-pillar]').forEach((bt) => bt.addEventListener('click', () => { f.topic.value = bt.dataset.pillar; dirty = true; m.el.querySelectorAll('[data-pillar]').forEach((x) => x.classList.toggle('p-hi', x === bt)); }));
     m.el.querySelector('#plTpl')?.addEventListener('click', () => { f.script.value = (f.script.value ? f.script.value + '\n\n' : '') + GUION.replace(/\n\n/g, '\n'); f.script.focus(); });
     m.el.querySelector('#plDel')?.addEventListener('click', async () => {
@@ -640,12 +648,13 @@ ${esc(r.copy || '')}</textarea></label>
     f.addEventListener('submit', async (e) => { e.preventDefault(); const id = await save(); if (id) { toast('Guardado'); m.close(); ctx.rerender(); afterSave(ctx, id, { isNew, approved: orig.status !== 'aprobado', art: files(r) !== files(orig) }); } });
     // Interruptor "Automatizado": al encenderlo muestra el resumen y pregunta.
     const turnOn = async () => {
+      times(); // el reloj pudo quedarse atrás mientras se llenaba la pieza
       if (r._busy) { toast('Espere a que termine de subir el archivo.'); return; }
       if (!f.title.value.trim()) f.title.value = (f.copy.value.trim().split('\n')[0] || FORMATS[f.format.value]).slice(0, 80);
       if (!f.reportValidity()) return;
       const drafts = drafted(); const miss = [...new Set(drafts.flatMap((x) => needList(x, s.accounts.find((a) => a.id === x.account_id)).filter(([, ok, why]) => !ok && why !== 'Está vacío.').map(([k, , why]) => why || k)))]; // sin copy se puede: el resumen lo advierte
       if (miss.length) { toast(miss.join(' '), 'err'); return; }
-      await automate(ctx, drafts, async () => { f.status.value = 'aprobado'; const id = await save(); if (id) m.close(); return id; });
+      await automate(ctx, drafts, async () => { if (isStaff) f.status.value = 'aprobado'; const id = await save(); if (id) m.close(); return id; });
     };
     m.el.querySelector('#plWithdraw')?.addEventListener('click', async () => {
       const id = await save(); if (!id) return;

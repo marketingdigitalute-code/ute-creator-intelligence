@@ -33,6 +33,7 @@ export const settings = {
         ${store.mode === 'local' ? `<div class="grid g2" style="margin-top:10px"><div class="field"><label for="lun">Nombre de usuario (modo local)</label><input class="input" id="lun" value="${esc(store.user.name)}"></div><div class="field"><label for="lur">Rol</label><select class="input" id="lur"><option value="admin" ${store.user.role === 'admin' ? 'selected' : ''}>Administrador</option><option value="analista" ${store.user.role === 'analista' ? 'selected' : ''}>Analista</option></select><span class="hint">En modo local el rol solo simula permisos. La seguridad real la da Supabase.</span></div></div><button class="btn sm" id="saveLu">Guardar</button>` : ''}</div>
         <div class="card" style="margin-top:14px"><h3>Umbrales de las conclusiones automáticas</h3><p class="small">Mínimo por grupo: <b>${CONFIG.insights.minGroupN}</b> publicaciones · mínimo del periodo: <b>${CONFIG.insights.minTotalN}</b> · diferencia mínima: <b>${CONFIG.insights.minLiftPct} %</b>. Se ajustan en js/config.js.</p></div>`;
     }
+    if (t === 'usuarios') body = `<div class="card"><h3>Quién puede automatizar</h3><p class="small muted">Lo que enciendan sale al público sin otra revisión. Cada creador, solo en sus cuentas.</p><div id="usrL" class="small muted">Cargando…</div></div>`;
     if (t === 'integraciones') {
       const runs = [...s.sync_runs].sort((a, b) => (a.started_at < b.started_at ? 1 : -1)).slice(0, 10);
       body = `<div class="banner binfo">${ICONS.plug}<div><b>Estado real de las integraciones.</b> Los conectores de Meta Graph API y TikTok API for Business están programados como funciones de servidor (Supabase Edge Functions). Funcionan solo cuando: 1) Supabase está configurado, 2) las funciones están desplegadas y 3) los tokens están guardados como secretos del servidor. Nunca se guardan tokens en este navegador.</div></div>
@@ -46,10 +47,19 @@ export const settings = {
         ${note('La guía paso a paso para crear las apps de desarrollador, pedir permisos y cargar los tokens está en docs/INTEGRACIONES.md.')}`;
     }
     return `<div class="page-head"><div><h1>Configuración</h1><p>Estructura institucional editable, creadores, cuentas, origen de los datos e integraciones.</p></div></div>
-      <div style="margin-bottom:16px">${tabs('set', [['unidades', 'Unidades'], ['creadores', 'Creadores'], ['cuentas', 'Cuentas'], ['datos', 'Datos y almacenamiento'], ['integraciones', 'Integraciones API']], t)}</div>${body}`;
+      <div style="margin-bottom:16px">${tabs('set', [['unidades', 'Unidades'], ['creadores', 'Creadores'], ['cuentas', 'Cuentas'], ['datos', 'Datos y almacenamiento'], ['integraciones', 'Integraciones API'], ...(admin && store.mode === 'supabase' ? [['usuarios', 'Usuarios']] : [])], t)}</div>${body}`;
   },
   after(el, ctx) {
     bindTabs(el, 'set', (t) => { ctx.local.setTab = t; ctx.rerender(); });
+    const ul = el.querySelector('#usrL'); if (ul) (async () => {
+      const { data, error } = await store.supabase.from('profiles').select('*').order('full_name'); if (error || !ul.isConnected) { if (error) ul.textContent = error.message; return; }
+      if (data.some((u) => !('can_publish' in u))) { ul.textContent = 'Falta ejecutar supabase/creators-publish.sql.'; return; }
+      ul.innerHTML = data.map((u) => { const adm = u.role === 'admin'; const accs = ctx.state.accounts.filter((a) => (ctx.state.creator_accounts || []).some((x) => x.creator_id === u.creator_id && x.account_id === a.id)).map((a) => a.handle);
+        return `<label class="sw usr"><input type="checkbox" role="switch" data-usr="${esc(u.id)}" ${adm || u.can_publish ? 'checked' : ''} ${adm ? 'disabled' : ''}><i></i><span><b>${esc(u.full_name || 'Sin nombre')}</b><small>${adm ? 'Administrador' : u.role === 'creador' ? `Creador · ${accs.length ? esc(accs.join(', ')) : '<span class="pb-no">sin cuentas asignadas</span>'}` : 'Analista · todas las cuentas'}</small></span></label>`; }).join('');
+      ul.querySelectorAll('[data-usr]').forEach((c) => c.addEventListener('change', async () => {
+        c.disabled = true; const { data: ok, error: e } = await store.supabase.from('profiles').update({ can_publish: c.checked }).eq('id', c.dataset.usr).select('id');
+        if (e || !ok?.length) { c.checked = !c.checked; toast(e?.message || 'No se pudo guardar.', 'err'); } else toast(c.checked ? 'Ya puede automatizar' : 'Ya no puede automatizar', 'ok'); c.disabled = false; }));
+    })();
     const s = ctx.state;
     const safe = (fn) => async (...a) => { try { await fn(...a); ctx.rerender(); } catch (e) { toast(e.message, 'err'); } };
     el.querySelector('#addUnit')?.addEventListener('click', () => unitForm(null, ctx));

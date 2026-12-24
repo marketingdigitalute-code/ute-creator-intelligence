@@ -66,14 +66,14 @@ export async function mountPublish(host, o) {
     const line = (x) => {
       const j = jobOf(store.state.publish_jobs, x.id); const live = liveJob(store.state.publish_jobs, x);
       if (!isAuto(x.platform)) return tiktokLine(x);
-      if (live) return `<li><b>${esc(accName(x.account_id))}</b> ${chip(live)} <span class="small">${live.status === 'programado' ? `${ecTime(live.scheduled_at)} · ${esc(live.approved_by_name || '')}` : live.status === 'publicado' ? `${ecTime(live.published_at)} ${safeUrl(live.permalink) ? `<a href="${esc(live.permalink)}" target="_blank" rel="noopener">ver ↗</a>` : ''}` : esc(live.last_error || '')}</span>${store.isAdmin() ? jobActs(live) : ''}</li>`;
+      if (live) return `<li><b>${esc(accName(x.account_id))}</b> ${chip(live)} <span class="small">${live.status === 'programado' ? `${ecTime(live.scheduled_at)} · ${esc(live.approved_by_name || '')}` : live.status === 'publicado' ? `${ecTime(live.published_at)} ${safeUrl(live.permalink) ? `<a href="${esc(live.permalink)}" target="_blank" rel="noopener">ver ↗</a>` : ''}` : esc(live.last_error || '')}</span>${live.status === 'revisar' && store.isAdmin() ? jobActs(live) : ''}</li>`;
       return j && j.status !== 'publicado' ? `<li><b>${esc(accName(x.account_id))}</b> ${chip(j.status === 'programado' ? { status: 'cancelado' } : j)} <span class="small">${esc(j.status === 'programado' ? 'La pieza cambió después de autorizarla' : j.last_error || '')}</span></li>` : '';
     };
     const autos = rows.filter((x) => isAuto(x.platform)); const live = autos.map((x) => liveJob(store.state.publish_jobs, x)).filter((j) => j?.status === 'programado'); const done = autos.some((x) => liveJob(store.state.publish_jobs, x)?.status === 'publicado');
     const lines = rows.map(line).join('');
     art.innerHTML = `${r.media.length ? `<div class="pb-ms ${r.media.length === 1 ? 'is-one' : ''}">${mediaHtml(r.media, url, !running)}</div>` : ''}
       ${running ? '' : `<label class="pb-drop ${busy ? 'is-busy' : ''} ${r.media.length ? 'is-mini' : ''}">${r.media.length ? '' : ICONS.upload}<b>${busy || (one() ? 'Cambiar archivo' : r.media.length ? '+ Otro archivo' : 'Suba el arte o video')}</b>${r.media.length && !busy ? '' : `<span>${esc(NEEDS[o.now().format] || '')}</span>`}<input type="file" accept="image/*,video/mp4,video/quicktime" multiple hidden ${busy ? 'disabled' : ''}></label>`}`;
-    host.innerHTML = `<div class="pb ${live.length ? 'is-on' : ''}"><label class="sw"><input type="checkbox" role="switch" id="pbSw" ${live.length || done ? 'checked' : ''} ${o.turnOn && !running ? '' : 'disabled'}><i></i><span><b>Automatizado</b><small>${done ? 'Ya se publicó' : running ? 'Publicando' : live.length ? `Encendido · sale el ${ecTime(live[0].scheduled_at)}` : o.turnOn ? 'Apagado' : 'Lo enciende el administrador'}</small></span></label>
+    host.innerHTML = `<div class="pb ${live.length ? 'is-on' : ''}"><label class="sw"><input type="checkbox" role="switch" id="pbSw" ${live.length || done ? 'checked' : ''} ${o.turnOn && !running ? '' : 'disabled'}><i></i><span><b>Automatizado</b><small>${done ? 'Ya se publicó' : running ? 'Publicando' : live.length ? `Encendido · sale el ${ecTime(live[0].scheduled_at)}` : o.turnOn ? 'Apagado' : 'Pida el permiso al administrador'}</small></span></label>
       <ul class="pb-need"></ul>${lines ? `<ul class="pb-l">${lines}</ul>` : ''}</div>`;
     const sw = host.querySelector('#pbSw'); sw.addEventListener('input', (e) => e.stopPropagation());
     sw.addEventListener('change', async (e) => {
@@ -105,6 +105,7 @@ export const whoHtml = (rows) => `<div class="pb-who">${rows.map((r) => { const 
 /** Resumen de lo que va a salir (cuentas, copy, arte y hora). Al aceptar se enciende y queda programado, en un solo paso.
  *  rows: la misma pieza en una o varias cuentas. o.save: la guarda al aceptar y devuelve las filas guardadas (o null). o.manual: filas que van a mano. */
 export async function askAuthorize(rows, now = false, o = {}) {
+  if (!isOn() && !store.isAdmin()) { await reload(); if (!isOn()) { toast('El administrador detuvo la automatización.', 'err'); return false; } }
   const x = rows[0]; const w = [...new Set(rows.flatMap((r) => checkPiece({ ...r, status: 'aprobado' }, accOf(r.account_id)).warn))]; const url = await links(x.media || []);
   const old = !now && staleJob(store.state.publish_jobs, x); const diff = old ? changesSince(old, x, accName, (f) => FORMATS[f] || f) : [];
   const held = isOn() ? 0 : (store.state.publish_jobs || []).filter((j) => j.status === 'programado' && !rows.some((r) => r.id === j.plan_id)).length;
@@ -115,7 +116,7 @@ export async function askAuthorize(rows, now = false, o = {}) {
   if (!ok) { if (old && !o.save) toast('Quedó sin programar. Puede actualizarla en Planificación › Publicación.'); return false; }
   const bad = [];
   try { if (o.save) { rows = await o.save(); if (!rows) return false; } if (!isOn()) await rpc('set_publishing', { p_on: true }); } catch (e) { toast(`No se pudo programar: ${e.message}`, 'err'); return false; }
-  for (const r of rows) try { await rpc('authorize_publish', { p_plan: r.id, p_caption: r.copy || '', p_media: r.media || [], p_key: planKey(r), p_now: now }); } catch (e) { bad.push(`${accName(r.account_id)}: ${e.message}`); }
+  for (const r of rows) try { await rpc('authorize_publish', { p_plan: r.id, p_caption: r.copy || '', p_media: r.media || [], p_key: planKey(r), p_now: now }); store.state.content_plan = store.state.content_plan.map((c) => (c.id === r.id ? { ...c, status: 'aprobado' } : c)); } catch (e) { bad.push(`${accName(r.account_id)}: ${e.message}`); }
   if (bad.length) toast(bad.join(' · '), 'err'); else toast(now ? 'En cola: sale en los próximos minutos' : old ? 'Publicación actualizada' : `Automatizada: sale el ${ecTime(planInstant(x))}`, 'ok');
   return true;
 }
@@ -138,10 +139,10 @@ async function offerUpdate(again = true) {
   if (again === true && rows.some((r) => jobOf(jobs, r.id)?.status === 'programado')) { timer = setTimeout(() => offerUpdate(false), 2500); return; } // el cambio todavía se está guardando
   touched.clear();
   const st = rows.filter((r) => staleJob(jobs, r)); if (!st.length) return;
-  if (!store.isAdmin()) { toast('Esta pieza estaba programada y se detuvo por el cambio. El administrador verá el aviso para actualizarla.'); view.rerender(); return; }
+  if (!store.canAutomate()) { toast('Esta pieza estaba programada y se detuvo por el cambio. Alguien con permiso debe actualizarla.'); view.rerender(); return; }
   const groups = new Map(); for (const r of st) { const k = `${r.multi_id || r.id}|${r.format}`; groups.set(k, [...(groups.get(k) || []), r]); }
   for (const g of groups.values()) {
-    const stop = [...new Set(g.flatMap((r) => checkPiece(r, accOf(r.account_id)).stop))];
+    const stop = [...new Set(g.flatMap((r) => checkPiece({ ...r, status: 'aprobado' }, accOf(r.account_id)).stop))];
     if (stop.length) toast(`"${g[0].title}" estaba programada y se detuvo. ${stop.join(' ')}`, 'err'); else await askAuthorize(g);
   }
   view.rerender();
@@ -150,7 +151,7 @@ async function offerUpdate(again = true) {
 export function updateNotice() {
   if (!canPublish()) return '';
   const xs = (store.state.content_plan || []).filter((r) => r.status !== 'publicado' && staleJob(store.state.publish_jobs, r)); if (!xs.length) return tiktokNotice();
-  return `${tiktokNotice()}<div class="pl-note warn"><div><b>${xs.length === 1 ? '1 publicación programada cambió' : `${xs.length} publicaciones programadas cambiaron`} y no ${xs.length === 1 ? 'saldrá' : 'saldrán'} hasta actualizarse.</b> ${store.isAdmin() ? '<button class="btn sm" data-pltab="pub">Revisar</button>' : 'El administrador debe confirmarlo.'}</div></div>`;
+  return `${tiktokNotice()}<div class="pl-note warn"><div><b>${xs.length === 1 ? '1 publicación programada cambió' : `${xs.length} publicaciones programadas cambiaron`} y no ${xs.length === 1 ? 'saldrá' : 'saldrán'} hasta actualizarse.</b> ${store.canAutomate() ? '<button class="btn sm" data-pltab="pub">Revisar</button>' : ''}</div></div>`;
 }
 
 const jobActs = (j) => (j.status === 'programado' ? `<span class="row pb-acts"><button type="button" class="btn sm" data-pbcancel="${esc(j.id)}">Cancelar</button></span>`
@@ -168,7 +169,7 @@ export function queueHtml() {
   const last = jobs.filter((j) => !j.plan_id || jobOf(jobs, j.plan_id)?.id === j.id); // solo la última autorización de cada pieza
   const by = (k, dir = 1, f = 'scheduled_at') => last.filter((j) => k.includes(j.status)).sort((a, b) => dir * (Date.parse(a[f]) - Date.parse(b[f])));
   const item = (j) => { const r = plan.get(j.plan_id); return `<li><b>${ecTime(j.status === 'publicado' ? j.published_at : j.scheduled_at)}</b> ${chip(j)} <span>${esc(accName(j.account_id))} · ${esc(FORMATS[j.format] || j.format)} · ${esc(r?.title || j.caption.slice(0, 60) || 'Pieza eliminada')}</span>
-    ${safeUrl(j.permalink) ? `<a href="${esc(j.permalink)}" target="_blank" rel="noopener">ver ↗</a>` : ''}${r ? ` <button class="btn ghost sm" data-plan="${esc(r.id)}">Abrir pieza</button>` : ''}${j.last_error ? `<span class="small pb-no">${esc(j.last_error)}</span>` : ''}${store.isAdmin() ? jobActs(j) + (r && staleJob(jobs, r) ? (() => { const no = checkPiece(r, accOf(r.account_id)).stop; return no.length ? `<span class="small pb-no">${no.map(esc).join(' ')}</span>` : `<button class="btn primary sm" data-pbupd="${esc(r.id)}">Actualizar</button>`; })() : '') : ''}</li>`; };
+    ${safeUrl(j.permalink) ? `<a href="${esc(j.permalink)}" target="_blank" rel="noopener">ver ↗</a>` : ''}${r ? ` <button class="btn ghost sm" data-plan="${esc(r.id)}">Abrir pieza</button>` : ''}${j.last_error ? `<span class="small pb-no">${esc(j.last_error)}</span>` : ''}${store.canAutomate() ? (j.status === 'revisar' && !store.isAdmin() ? '' : jobActs(j)) + (r && staleJob(jobs, r) ? (() => { const no = checkPiece(r, accOf(r.account_id)).stop; return no.length ? `<span class="small pb-no">${no.map(esc).join(' ')}</span>` : `<button class="btn primary sm" data-pbupd="${esc(r.id)}">Actualizar</button>`; })() : '') : ''}</li>`; };
   const box = (t, xs, none) => `<div class="card" style="margin-top:14px"><h3>${t}${xs.length ? ` (${xs.length})` : ''}</h3>${xs.length ? `<ul class="pb-l">${xs.map(item).join('')}</ul>` : `<p class="small muted">${none}</p>`}</div>`;
   return `${isOn() ? '' : (store.state.publish_jobs || []).some((j) => j.status === 'programado') ? '<div class="pl-note warn"><div><b>La automatización está detenida.</b> Lo programado no saldrá hasta que un administrador la reanude en Configuración › Integraciones API o automatice otra pieza.</div></div>' : ''}
     ${readyHtml()}${box('Necesitan atención', by(['revisar', 'error', 'cancelado'], -1).slice(0, 30), 'Nada pendiente.')}${box('Programadas', by(['programado', 'publicando']), 'No hay publicaciones programadas. Abra una pieza aprobada, suba el arte y encienda "Automatizado".')}${box('Publicadas', by(['publicado'], -1, 'published_at').slice(0, 30), 'Todavía no se ha publicado nada desde ARTI.')}`;
@@ -182,7 +183,7 @@ export function bindQueue(el, ctx) {
 export function publishCard() {
   if (!canPublish()) return '';
   const st = store.state.publish_settings[0]; const dis = store.isAdmin() ? '' : 'disabled';
-  return `<div class="card" style="margin-top:14px"><h3>Publicación automática (Instagram y Facebook)</h3><p class="small muted">No hay que encender nada aquí: cada pieza se automatiza desde Planificación y solo sale lo que un administrador aceptó. Detener todo frena de inmediato lo que aún no empezó a salir.</p>
+  return `<div class="card" style="margin-top:14px"><h3>Publicación automática (Instagram y Facebook)</h3><p class="small muted">No hay que encender nada aquí: cada pieza se automatiza desde Planificación. Quién puede hacerlo se elige en la pestaña Usuarios. Detener todo frena de inmediato lo que aún no empezó a salir.</p>
     <p class="small">Estado: <b>${st.enabled ? 'Activa' : 'Sin actividad'}</b>${st.updated_by_name ? ` · último cambio: ${esc(st.updated_by_name)}, ${ecTime(st.updated_at)}` : ''}</p>
     <div class="row"><button class="btn sm" id="pbCheck" ${dis}>Revisar conexión</button><button class="btn sm ${st.enabled ? 'danger' : ''}" id="pbToggle" ${dis} ${st.enabled || (store.state.publish_jobs || []).some((j) => j.status === 'programado') ? '' : 'hidden'}>${st.enabled ? 'Detener todo' : 'Reanudar lo programado'}</button></div><div id="pbRes" class="small" style="margin-top:8px"></div></div>`;
 }

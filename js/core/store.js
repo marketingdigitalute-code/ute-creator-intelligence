@@ -97,6 +97,8 @@ export const store = {
   get mode() { return this.adapter?.kind; },
   get persistent() { return this.adapter?.kind === 'supabase' || !this.adapter?.memoryOnly; },
   isAdmin() { return this.user.role === 'admin'; },
+  /** ¿Puede encender "Automatizado"? El permiso y las cuentas de cada quien los vuelve a revisar la base (creators-publish.sql). */
+  canAutomate() { return this.isAdmin() || this.user.can_publish === true; },
 
   async insert(c, rows) {
     if (!rows.length) return;
@@ -305,7 +307,7 @@ export async function loadProfile() {
   const { data: { session } } = await store.supabase.auth.getSession();
   if (!session) return null;
   const { data } = await store.supabase.from('profiles').select('*').eq('id', session.user.id).single();
-  store.user = { id: session.user.id, email: session.user.email, name: data?.full_name || session.user.email, role: data?.role || 'analista', creator_id: data?.creator_id || null };
+  store.user = { id: session.user.id, email: session.user.email, name: data?.full_name || session.user.email, role: data?.role || 'analista', creator_id: data?.creator_id || null, can_publish: data?.can_publish === true };
   return store.user;
 }
 export async function signOut() { await store.supabase.auth.signOut(); location.reload(); }
