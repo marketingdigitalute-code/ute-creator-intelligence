@@ -101,6 +101,20 @@ test('Facebook: reel sube el archivo, publica una vez y espera la confirmación'
   assert.equal(f.calls.filter((c) => c.p.upload_phase === 'finish').length, 1);
 });
 
+test('Facebook: historia de imagen y de video, sin texto y una sola vez', async () => {
+  let T = base('facebook', 'historia', [jpg('a.jpg')]);
+  let f = await load(T, (c) => (c.path === '/P/photos' ? { id: 'f1' } : c.path === '/P/photo_stories' ? { success: true, post_id: 77 } : new Error('sin enlace')));
+  await f.tick(); await f.tick(); assert.deepEqual(f.posts(), ['/P/photos', '/P/photo_stories']); assert.deepEqual([T.publish_jobs[0].status, T.posts[0].id, T.posts[0].format], ['publicado', 'fb_77', 'historia']);
+  const st = f.calls.find((c) => c.path === '/P/photo_stories').p; assert.equal(st.photo_id, 'f1'); assert.equal(st.message, undefined); assert.equal(f.calls[0].p.published, 'false');
+  T = base('facebook', 'historia', [jpg('a.jpg')]); f = await load(T, (c) => (c.path === '/P/photos' ? { id: 'f1' } : new Error('corte')));
+  await f.tick(); await f.tick(); assert.equal(T.publish_jobs[0].status, 'revisar'); assert.deepEqual(f.posts(), ['/P/photos', '/P/photo_stories']);
+  T = base('facebook', 'historia', [mp4]);
+  f = await load(T, (c) => { if (c.host === 'rupload.facebook.com') return { success: true }; if (c.m === 'POST') return c.p.upload_phase === 'start' ? { video_id: 'V' } : { success: true, post_id: 9 };
+    return c.p.fields === 'status' ? { status: { video_status: 'ready', publishing_phase: { status: 'complete' } } } : {}; });
+  await f.tick(); await f.tick(); assert.equal(T.publish_jobs[0].status, 'publicado');
+  assert.equal(f.calls.some((c) => c.path === '/P/video_reels'), false); const fin = f.calls.filter((c) => c.p.upload_phase === 'finish'); assert.equal(fin.length, 1); assert.deepEqual([fin[0].path, fin[0].p.description], ['/P/video_stories', undefined]);
+});
+
 test('límite temporal: reintenta hasta 5 veces y luego lo informa; sin token no publica', async () => {
   let T = base('instagram', 'imagen', [jpg('a.jpg')]); let f = await load(T, () => ({ error: { message: 'límite', code: 4 } }));
   for (let i = 0; i < 8; i++) await f.tick(); assert.equal(T.publish_jobs[0].status, 'error'); assert.equal(f.calls.length, 5);
@@ -169,7 +183,8 @@ test('lo que falta para publicar: archivo, copy y hora según el tipo de post', 
   const img = { path: 'a.jpg', type: 'image/jpeg', w: 1080, h: 1350 }, vid = { path: 'v.mp4', type: 'video/mp4', w: 1080, h: 1920, dur: 20 };
   const ok = { ...r, planned_time: '18:00', copy: 'Hola', media: [img] };
   assert.deepEqual(falta(ok), []); assert.deepEqual(falta({ ...ok, format: 'reel' }), ['Arte o video']); assert.deepEqual(falta({ ...ok, format: 'carrusel' }), ['Archivos']);
-  assert.deepEqual(falta({ ...ok, format: 'historia', copy: '' }), []); assert.deepEqual(falta({ ...ok, format: 'historia' }, fb), ['Tipo de contenido']);
+  assert.deepEqual(falta({ ...ok, format: 'historia', copy: '' }), []); assert.deepEqual(falta({ ...ok, format: 'historia', copy: '' }, fb), []);
+  assert.deepEqual(falta({ ...ok, format: 'historia', media: [{ ...vid, dur: 61 }] }, fb), ['Arte o video']);
   assert.deepEqual(falta({ ...ok, planned_date: '2027-01-01' }), ['Fecha y hora']); assert.deepEqual(falta(ok, null), ['Cuenta']);
   const warn = (x, a) => checkPiece({ ...x, status: 'aprobado' }, a, now).warn.join(' ');
   assert.match(warn({ ...ok, copy: 'Reel donde los estudiantes cuentan' }, ig), /descripción de la idea/); assert.equal(warn({ ...ok, copy: 'Reels, carruseles y más' }, ig), '');

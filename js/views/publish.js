@@ -56,7 +56,7 @@ export async function mountPublish(host, o) {
   const need = () => {
     const ul = host.querySelector('.pb-need'); if (!ul) return; const x = o.now(); const a = accOf(x.account_id); const w = checkPiece({ ...x, status: 'aprobado' }, a).warn;
     const list = needList(x, a);
-    ul.innerHTML = `${list.map(([t, ok, why]) => `<li class="${ok ? 'ok' : ''}"><i>${ok ? '✓' : '○'}</i>${esc(t)}</li>`).join('')}${w.map((t) => `<li class="pb-warn"><i>!</i><span>${esc(t)}</span></li>`).join('')}`;
+    ul.innerHTML = `${list.map(([t, ok, why]) => `<li class="${ok ? 'ok' : ''}"><i>${ok ? '✓' : '○'}</i>${esc(t)}${!ok && why && why !== 'Está vacío.' ? `<small>${esc(why)}</small>` : ''}</li>`).join('')}${w.map((t) => `<li class="pb-warn"><i>!</i><span>${esc(t)}</span></li>`).join('')}`;
   };
   const one = () => r.media.length === 1 && o.now().format !== 'carrusel'; // un solo archivo: subir otro lo reemplaza
   const draw = async () => {
@@ -78,7 +78,7 @@ export async function mountPublish(host, o) {
     const sw = host.querySelector('#pbSw'); sw.addEventListener('input', (e) => e.stopPropagation());
     sw.addEventListener('change', async (e) => {
       e.stopPropagation(); const on = sw.checked; sw.checked = !on; sw.disabled = true; // solo cambia cuando de verdad quedó programado o cancelado
-      if (on) await o.turnOn(); else { try { for (const j of live) await rpc('cancel_publish', { p_job: j.id }); toast('Automatización apagada: no saldrá', 'ok'); } catch (err) { toast(err.message, 'err'); } }
+      if (on) { host.dataset.tried = '1'; await o.turnOn(); } else { try { for (const j of live) await rpc('cancel_publish', { p_job: j.id }); toast('Automatización apagada: no saldrá', 'ok'); } catch (err) { toast(err.message, 'err'); } }
       if (host.isConnected) draw();
     });
     need();
