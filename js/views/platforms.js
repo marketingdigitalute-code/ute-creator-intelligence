@@ -52,7 +52,7 @@ export async function afterSave(ctx, id, { isNew = false, approved = false, art 
 export async function automate(ctx, drafts, save) {
   const jobs = store.state.publish_jobs; const busy = drafts.find((r) => ['publicando', 'publicado', 'revisar'].includes(liveJob(jobs, r)?.status)); if (busy) { toast(`En ${accName(busy.account_id)} esta pieza ya salió o está saliendo.`, 'err'); return; }
   const auto = drafts.filter((r) => isAuto(r.platform)), manual = drafts.filter((r) => !isAuto(r.platform)); const todo = auto.filter((r) => !liveJob(jobs, r));
-  const store2 = async () => { const id = await save(); if (!id) return null; ctx.rerender(); return rowsOf(id); };
+  const store2 = async () => { const id = await save(); if (!id) return null; ctx.rerender(); const want = new Set(drafts.map((r) => r.account_id)); return rowsOf(id).filter((r) => want.has(r.account_id)); }; // solo las cuentas marcadas
   let rows = null;
   if (todo.length) { if (!(await askAuthorize(todo, false, { manual, save: async () => { rows = await store2(); return rows && rows.filter((r) => isAuto(r.platform) && !liveJob(store.state.publish_jobs, r)); } }))) return; }
   else { rows = await store2(); if (rows && auto.length) toast('Ya estaba automatizada con estos datos.', 'ok'); }
