@@ -2,6 +2,7 @@
 import { esc, fmt, fmtCompact, isNum, ICONS, empty, modal, PLAT_COLOR } from '../ui/components.js';
 import { filterPosts, PLATFORMS, FORMATS, FORMAT_COLOR, FORMAT_SHORT, scheduleMatrix, HOUR_BLOCKS, WEEKDAYS, weekdayOf } from '../core/analytics.js';
 import { scheduledOf } from '../core/publish.js';
+import { pieceMenu } from './publish.js';
 import { pageHead, bindPostClicks, creatorName, accountOf } from './shared.js';
 
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -29,9 +30,9 @@ function chip(x, s) {
   return `<button class="cal-tile" style="--fc:${col}" data-post="${esc(x.id)}" title="${esc(tipText(x, s))}"><span class="cth">${th}</span><span class="ctl">${esc(FORMATS[x.format] || 'Otro')}</span><i class="cpl" style="background:${PLAT_COLOR[x.platform]}" aria-label="${PLATFORMS[x.platform]}"></i></button>`;
 }
 
-// Lo programado que todavía no sale: reloj con check. Clic para abrirlo en Planificación.
+// Lo programado que todavía no sale: reloj con check. Clic para abrirlo, desprogramarlo o borrarlo.
 function schedChip(r) {
-  return `<button class="cal-tile is-sched" style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}" data-sched-day="${esc(r.planned_date)}" title="${esc(`${r.title}\nProgramada: sale sola a las ${r.planned_time}`)}"><span class="cth">${ICONS.clockok}</span><span class="ctl">${esc(r.planned_time)} ${esc(FORMATS[r.format] || '')}</span><i class="cpl" style="background:${PLAT_COLOR[r.platform]}" aria-label="${PLATFORMS[r.platform]}"></i></button>`;
+  return `<button class="cal-tile is-sched" style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}" data-sched="${esc(r.id)}" aria-haspopup="menu" title="${esc(`${r.title}\nProgramada: sale sola a las ${r.planned_time}`)}"><span class="cth">${ICONS.clockok}</span><span class="ctl">${esc(r.planned_time)} ${esc(FORMATS[r.format] || '')}</span><i class="cpl" style="background:${PLAT_COLOR[r.platform]}" aria-label="${PLATFORMS[r.platform]}"></i></button>`;
 }
 export const calendar = {
   render(ctx) {
@@ -92,7 +93,7 @@ export const calendar = {
     el.querySelectorAll('[data-ccol]').forEach((b) => b.addEventListener('click', () => { ctx.local.calColor = b.dataset.ccol; ctx.rerender(); }));
     el.querySelectorAll('[data-ftype]').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.ftype, h = ctx.local.calHide; ctx.local.calHide = h.includes(k) ? h.filter((x) => x !== k) : [...h, k]; ctx.rerender(); }));
     bindPostClicks(el, ctx);
-    el.querySelectorAll('[data-sched-day]').forEach((b) => b.addEventListener('click', () => { ctx.local.plTab = 'cal'; ctx.local.plMonth = b.dataset.schedDay.slice(0, 7); location.hash = '#planificacion'; }));
+    el.querySelectorAll('[data-sched]').forEach((b) => b.addEventListener('click', () => pieceMenu(b, b.dataset.sched, { open: (r) => { ctx.local.plTab = 'cal'; ctx.local.plMonth = r.planned_date.slice(0, 7); ctx.local.plOpen = r.id; location.hash = '#planificacion'; }, after: () => ctx.rerender() })));
     el.addEventListener('click', (e) => {
       const b = e.target.closest('[data-day]'); if (!b) return;
       const xs = filterPosts(ctx.enriched, { ...ctx.f, format: 'all' }, { from: b.dataset.day, to: b.dataset.day }).filter((x) => !ctx.local.calHide.includes(x.format) && (!ctx.local.calAcc || x.account_id === ctx.local.calAcc)).sort(byTime);
