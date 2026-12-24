@@ -3,11 +3,14 @@
 // label(fecha, lugar): texto que acompaña a la pieza. months(): [anterior, siguiente]. onMonth(±1): cambia de mes sin soltar la pieza.
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const cardOf = (id) => document.querySelector(`.pl-cell .pl-card[data-plan="${CSS.escape(id)}"]`);
+// Cada pieza va dentro de una caja con su botón ⋮: se mueve la caja completa.
+const boxOf = (c) => c?.closest('.pl-wrap') || c;
+const idOf = (b) => b.dataset.plan || b.querySelector('.pl-card').dataset.plan;
 const HOLD = 350, FLIP_WAIT = 650;
 
 export function enableDrag(root, { onDrop, onMonth, months, label }) {
   let st = null;
-  const cards = (cell) => [...cell.querySelectorAll('.pl-card')].filter((c) => c.dataset.plan !== st.id);
+  const cards = (cell) => [...cell.querySelectorAll('.pl-card')].filter((c) => c.dataset.plan !== st.id).map(boxOf);
   // Posición sin contar animaciones en curso: evita que el hueco salte mientras las piezas se acomodan.
   const midOf = (c, cell) => cell.getBoundingClientRect().top + (c.offsetParent === cell ? c.offsetTop : c.offsetTop - cell.offsetTop) + c.offsetHeight / 2;
 
@@ -21,7 +24,7 @@ export function enableDrag(root, { onDrop, onMonth, months, label }) {
   const start = () => {
     const r = st.card.getBoundingClientRect(); st.on = true; st.dx = st.x - r.left; st.dy = st.y - r.top;
     st.ghost = document.createElement('div'); st.ghost.className = 'pl-ghost'; st.ghost.style.width = `${r.width}px`;
-    st.tag = document.createElement('div'); st.tag.className = 'pl-ghost-tag'; st.ghost.append(st.card.cloneNode(true), st.tag);
+    st.tag = document.createElement('div'); st.tag.className = 'pl-ghost-tag'; const inner = document.createElement('div'); inner.className = 'pl-wrap'; inner.append(st.card.cloneNode(true)); st.ghost.append(inner, st.tag);
     st.slot = document.createElement('div'); st.slot.className = 'pl-slot'; st.slot.style.height = `${r.height}px`;
     st.dock = document.createElement('div'); st.dock.className = 'pl-dock'; dockHtml();
     document.body.append(st.dock, st.ghost); document.body.classList.add('pl-dragging');
@@ -31,10 +34,10 @@ export function enableDrag(root, { onDrop, onMonth, months, label }) {
     if (cell === st.cell && before === st.before) return;
     const near = [...new Set([st.cell, cell])].filter(Boolean).flatMap(cards); const was = new Map(near.map((c) => [c, c.getBoundingClientRect().top]));
     st.cell?.classList.remove('is-over'); st.cell = cell; st.before = before;
-    st.home?.classList.toggle('is-home', !!cell && cell.contains(st.home));
-    if (!cell) st.slot.remove(); else { cell.classList.add('is-over'); const next = before && cards(cell).find((c) => c.dataset.plan === before); if (next) next.before(st.slot); else cell.append(st.slot); }
+    boxOf(st.home)?.classList.toggle('is-home', !!cell && cell.contains(st.home));
+    if (!cell) st.slot.remove(); else { cell.classList.add('is-over'); const next = before && cards(cell).find((c) => idOf(c) === before); if (next) next.before(st.slot); else cell.append(st.slot); }
     if (!calm()) for (const [c, top] of was) { const d = top - c.getBoundingClientRect().top; if (Math.abs(d) > 1) c.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out' }); }
-    const xs = cell ? cards(cell) : []; const at = before ? xs.findIndex((c) => c.dataset.plan === before) : xs.length;
+    const xs = cell ? cards(cell) : []; const at = before ? xs.findIndex((c) => idOf(c) === before) : xs.length;
     st.tag.textContent = cell ? label(cell.dataset.newday, xs.length ? `${at + 1}.ª de ${xs.length + 1}` : '') : 'Suelte para dejarla donde estaba';
     st.tag.classList.toggle('is-out', !cell);
     st.dock.querySelector('span').textContent = st.touch ? 'Suelte en un día' : 'Suelte en un día · Esc cancela';
@@ -49,7 +52,7 @@ export function enableDrag(root, { onDrop, onMonth, months, label }) {
     if (under && under === st.grid && st.cell) return; // en la rendija entre dos días se queda en el último
     const cell = under?.closest('.pl-cell[data-newday]') || null;
     const next = cell && cards(cell).find((c) => st.y < midOf(c, cell));
-    place(cell, next?.dataset.plan || null);
+    place(cell, next ? idOf(next) : null);
   };
   const flip = () => { if (!st?.go) return; onMonth(Number(st.go)); st.go = undefined; dockHtml(); move(); };
   const tick = () => {
@@ -69,7 +72,7 @@ export function enableDrag(root, { onDrop, onMonth, months, label }) {
     removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp); removeEventListener('pointercancel', onCancel); removeEventListener('keydown', onKey, true); removeEventListener('contextmenu', noMenu, true);
     s.card.removeEventListener('touchmove', onTouch); s.card.removeEventListener('touchend', onTouchEnd); s.card.removeEventListener('touchcancel', onTouchEnd);
     if (!s.on) return;
-    s.slot.remove(); s.dock.remove(); s.cell?.classList.remove('is-over'); s.home?.classList.remove('is-drag', 'is-home'); document.body.classList.remove('pl-dragging');
+    s.slot.remove(); s.dock.remove(); s.cell?.classList.remove('is-over'); s.home?.classList.remove('is-drag'); boxOf(s.home)?.classList.remove('is-home'); document.body.classList.remove('pl-dragging');
     s.grid?.querySelectorAll('.cal-cell').forEach((c) => { c.style.minHeight = ''; });
     // El clic que sigue a soltar no debe abrir la ficha.
     const eat = (e) => { e.stopPropagation(); e.preventDefault(); }; addEventListener('click', eat, { capture: true, once: true }); setTimeout(() => removeEventListener('click', eat, true), 50);

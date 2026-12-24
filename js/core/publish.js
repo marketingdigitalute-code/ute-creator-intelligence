@@ -7,6 +7,22 @@ const isVid = (m) => (m.type || '').startsWith('video/');
 /** Ecuador no tiene horario de verano: siempre UTC-5. */
 export const planInstant = (r) => new Date(`${r.planned_date}T${r.planned_time || '00:00'}:00-05:00`);
 
+/** Margen para programar: la red necesita tiempo para recibir el archivo. El reloj ofrece desde 10 minutos; al confirmar se acepta algo menos por lo que tarde la persona. */
+export const LEAD_MIN = 10;
+const EC = 5 * 36e5; const p2 = (n) => String(n).padStart(2, '0');
+/** Primer momento que se puede elegir, en hora de Ecuador y en pasos de 5 minutos. */
+export function firstSlot(now = new Date()) {
+  const d = new Date(Math.ceil((now.getTime() + LEAD_MIN * 6e4) / 3e5) * 3e5 - EC);
+  return { date: d.toISOString().slice(0, 10), h: d.getUTCHours(), m: d.getUTCMinutes() };
+}
+/** Horas y minutos que ofrece el reloj para un día (y una hora). Los días pasados no ofrecen nada. */
+export function slots(date, hour = null, now = new Date()) {
+  const f = firstSlot(now); const day = date < f.date ? -1 : date > f.date ? 1 : 0;
+  const hours = Array.from({ length: 24 }, (_, i) => i).filter((h) => day > 0 || (day === 0 && h >= f.h)).map(p2);
+  const minutes = Array.from({ length: 12 }, (_, i) => i * 5).filter((m) => day > 0 || (day === 0 && (hour === null || +hour > f.h || (+hour === f.h && m >= f.m)))).map(p2);
+  return { hours, minutes };
+}
+
 /** Última autorización de una pieza. */
 export const jobOf = (jobs, planId) => (jobs || []).filter((j) => j.plan_id === planId).sort((a, b) => (a.approved_at < b.approved_at ? 1 : -1))[0] || null;
 /** ¿Hay una publicación viva? Si la pieza cambió después de autorizarla, la base ya la anuló aunque la pantalla no se haya recargado. */
@@ -16,6 +32,11 @@ export function liveJob(jobs, r) {
   return j;
 }
 
+/** Estado de una pieza para el calendario, sobre todas sus cuentas de Instagram y Facebook: { on, total } o null si nada está programado. */
+export function scheduledOf(jobs, rows) {
+  const auto = rows.filter((r) => isAuto(r.platform)); const on = auto.filter((r) => ['programado', 'publicando'].includes(liveJob(jobs, r)?.status)).length;
+  return on ? { on, total: auto.length } : null;
+}
 /** Autorización que se detuvo porque la pieza cambió (no la que canceló el administrador). La base guarda ese motivo. */
 export function staleJob(jobs, r) {
   const j = jobOf(jobs, r.id); if (!j) return null;
@@ -41,7 +62,7 @@ export const NEEDS = {
 /** Lista de lo que ya tiene y lo que le falta a una pieza para salir: [[qué, listo, detalle]]. */
 export function needList(r, acc, now = new Date()) {
   const { stop } = checkPiece({ ...r, status: 'aprobado' }, acc, now); const of = (re) => stop.filter((t) => re.test(t)).join(' '); const auto = isAuto(acc?.platform || r.platform);
-  const file = of(/arte o el video|archivos|solo archivo|una imagen|necesita un video|solo admite/), text = of(/copy|hashtags|menciones/), when = of(/hora/), type = of(/tipo de contenido|historias de Facebook/), conn = of(/conectada/);
+  const file = of(/arte o el video|archivos|solo archivo|una imagen|necesita un video|solo admite|60 segundos/), text = of(/copy|hashtags|menciones/), when = of(/hora/), type = of(/tipo de contenido/), conn = of(/conectada/);
   const has = !!(r.media || []).length;
   return [
     ['Cuenta', !!acc && !conn, !acc ? 'Elija la cuenta.' : conn], ...(type ? [['Tipo de contenido', false, type]] : []),
@@ -57,7 +78,7 @@ export function checkPiece(r, acc, now = new Date()) {
   if (!isAuto(p)) return { stop: ['Esta red no se publica sola.'], warn };
   if (!acc?.api_enabled || !acc.external_id) stop.push('La cuenta no está conectada por API.');
   if (r.status !== 'aprobado') stop.push('Falta marcar la pieza como aprobada.');
-  if (!['imagen', 'carrusel', 'reel', 'video', 'historia'].includes(r.format) || (r.format === 'historia' && !ig)) stop.push(r.format === 'historia' ? 'Las historias de Facebook se publican a mano.' : 'Este tipo de contenido no se publica solo.');
+  if (!['imagen', 'carrusel', 'reel', 'video', 'historia'].includes(r.format)) stop.push('Este tipo de contenido no se publica solo.');
   else if (!media.length) stop.push('Falta subir el arte o el video.');
   else if (r.format === 'carrusel') { if (media.length < 2 || media.length > 10) stop.push('Un carrusel lleva de 2 a 10 archivos.'); if (!ig && vids.length) stop.push('En Facebook el carrusel solo admite imágenes.'); }
   else if (media.length > 1) stop.push('Este formato lleva un solo archivo.');
@@ -65,6 +86,7 @@ export function checkPiece(r, acc, now = new Date()) {
   else if (['reel', 'video'].includes(r.format) && !vids.length) stop.push('Este formato necesita un video.');
   if (!r.planned_time) stop.push('Falta la hora de publicación.');
   else if (planInstant(r) < now) stop.push('La fecha y hora ya pasaron.');
+  else if (planInstant(r) - now < 5 * 6e4) stop.push(`Elija una hora desde ${LEAD_MIN} minutos en adelante.`);
   if (ig && (r.copy || '').length > 2200) stop.push('El copy supera los 2200 caracteres de Instagram.');
   if (ig && ((r.copy || '').match(/#[\p{L}\p{N}_]+/gu) || []).length > 30) stop.push('Instagram admite hasta 30 hashtags.');
   if (ig && ((r.copy || '').match(/(^|[^\p{L}\p{N}_.])@[\w.]+/gu) || []).length > 20) stop.push('Instagram admite hasta 20 menciones.');
@@ -76,9 +98,9 @@ export function checkPiece(r, acc, now = new Date()) {
     if (ig && !isVid(m) && r.format !== 'historia' && ratio && (ratio < 0.795 || ratio > 1.92)) warn.push('Instagram puede rechazar la imagen: use proporción entre 4:5 y 1.91:1.');
     if (isVid(m) && !ig && m.w && (Math.min(m.w, m.h) < 540 || Math.max(m.w, m.h) < 960)) warn.push('Facebook pide un video de al menos 540 × 960 píxeles y puede rechazar este.');
     if ((['reel', 'video'].includes(r.format) || r.format === 'historia') && ratio && ratio > 0.7) warn.push('El archivo no es vertical (9:16): puede salir con franjas o recortado.');
-    if (isVid(m) && ig && m.dur > 900) warn.push('Instagram admite reels de hasta 15 minutos.');
-    if (isVid(m) && !ig && m.dur > 90) warn.push('Facebook recomienda reels de hasta 90 segundos y puede rechazar este video.');
-    if (isVid(m) && r.format === 'historia' && m.dur > 60) warn.push('Una historia de video dura hasta 60 segundos.');
+    if (isVid(m) && ig && r.format !== 'historia' && m.dur > 900) warn.push('Instagram admite reels de hasta 15 minutos.');
+    if (isVid(m) && !ig && r.format !== 'historia' && m.dur > 90) warn.push('Facebook recomienda reels de hasta 90 segundos y puede rechazar este video.');
+    if (isVid(m) && r.format === 'historia' && m.dur > 60) stop.push('Una historia de video dura hasta 60 segundos. Recórtelo.');
     if (isVid(m) && m.dur && m.dur < 3) warn.push('El video dura menos de 3 segundos y la red puede rechazarlo.');
   }
   return { stop, warn: [...new Set(warn)] };

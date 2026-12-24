@@ -52,11 +52,11 @@ export async function afterSave(ctx, id, { isNew = false, approved = false, art 
 export async function automate(ctx, drafts, save) {
   const jobs = store.state.publish_jobs; const busy = drafts.find((r) => ['publicando', 'publicado', 'revisar'].includes(liveJob(jobs, r)?.status)); if (busy) { toast(`En ${accName(busy.account_id)} esta pieza ya salió o está saliendo.`, 'err'); return; }
   const auto = drafts.filter((r) => isAuto(r.platform)), manual = drafts.filter((r) => !isAuto(r.platform)); const todo = auto.filter((r) => !liveJob(jobs, r));
-  const store2 = async () => { const id = await save(); if (!id) return null; ctx.rerender(); return rowsOf(id); };
+  const store2 = async () => { const id = await save(); if (!id) return null; ctx.rerender(); const want = new Set(drafts.map((r) => r.account_id)); return rowsOf(id).filter((r) => want.has(r.account_id)); }; // solo las cuentas marcadas
   let rows = null;
   if (todo.length) { if (!(await askAuthorize(todo, false, { manual, save: async () => { rows = await store2(); return rows && rows.filter((r) => isAuto(r.platform) && !liveJob(store.state.publish_jobs, r)); } }))) return; }
   else { rows = await store2(); if (rows && auto.length) toast('Ya estaba automatizada con estos datos.', 'ok'); }
-  for (const r of (rows || []).filter(ttOpen)) await tiktokPack(r);
+  for (const r of (rows || []).filter((x) => x.platform === 'tiktok' && x.status !== 'publicado' && (store.isAdmin() ? ttOpen(x) : tiktokState(store.state.plan_events, x) !== 'lista'))) await tiktokPack(r);
   ctx.rerender();
 }
 
@@ -89,7 +89,7 @@ const ttOpen = (r) => r.platform === 'tiktok' && r.status === 'aprobado' && tikt
 /** Pieza aprobada: qué red sale sola, cuál va a mano y qué le falta a cada una. */
 async function offerSchedule(rows) {
   if (!canPublish()) return;
-  const jobs = store.state.publish_jobs; const auto = store.isAdmin() ? rows.filter((r) => isAuto(r.platform) && r.status === 'aprobado' && !liveJob(jobs, r)) : []; const tt = rows.filter(ttOpen);
+  const jobs = store.state.publish_jobs; const auto = store.canAutomate() ? rows.filter((r) => isAuto(r.platform) && r.status === 'aprobado' && !liveJob(jobs, r)) : []; const tt = rows.filter(ttOpen);
   const stop = (r) => checkPiece(r, accOf(r.account_id)).stop; const ready = auto.filter((r) => !stop(r).length);
   if (!ready.length && !tt.length) { if (auto.length) toast(`Aprobada. Para programarla: ${[...new Set(auto.flatMap(stop))].join(' ')}`); return; }
   const go = !tt.length ? ready.map((r) => r.id) : await new Promise((done) => {
@@ -146,7 +146,7 @@ export function readyHtml() {
   for (const r of plan()) if (r.status === 'aprobado' && r.planned_date >= today() && (isAuto(r.platform) ? !liveJob(jobs, r) && !staleJob(jobs, r) : ttOpen(r))) { const k = r.multi_id || r.id; groups.set(k, [...(groups.get(k) || []), r]); }
   const xs = [...groups.values()].sort((a, b) => planInstant(a[0]) - planInstant(b[0]));
   return `<div class="card" style="margin-top:14px"><h3>Aprobadas sin programar${xs.length ? ` (${xs.length})` : ''}</h3>${xs.length ? `<ul class="pb-l">${xs.slice(0, 40).map((g) => { const r = g[0]; const auto = g.filter((x) => isAuto(x.platform)); const no = [...new Set(auto.flatMap((x) => checkPiece(x, accOf(x.account_id)).stop))];
-    return `<li><b>${r.planned_time ? ecTime(planInstant(r)) : esc(r.planned_date)}</b> <span>${esc(r.title)} · ${esc(FORMATS[r.format] || '')}</span> ${g.map((x) => `<span class="small">${dot(x.platform)} ${PLATFORMS[x.platform]}</span>`).join(' ')} <button class="btn ghost sm" data-plan="${esc(r.id)}">Abrir pieza</button>${no.length ? `<span class="small pb-no">${no.map(esc).join(' ')}</span>` : ''}${(auto.length && store.isAdmin() && no.length === 0) || g.some(ttOpen) ? `<button class="btn primary sm" data-sched="${esc(r.id)}">Automatizar</button>` : ''}</li>`; }).join('')}</ul>` : '<p class="small muted">Todo lo aprobado ya está programado.</p>'}</div>`;
+    return `<li><b>${r.planned_time ? ecTime(planInstant(r)) : esc(r.planned_date)}</b> <span>${esc(r.title)} · ${esc(FORMATS[r.format] || '')}</span> ${g.map((x) => `<span class="small">${dot(x.platform)} ${PLATFORMS[x.platform]}</span>`).join(' ')} <button class="btn ghost sm" data-plan="${esc(r.id)}">Abrir pieza</button>${no.length ? `<span class="small pb-no">${no.map(esc).join(' ')}</span>` : ''}${(auto.length && store.canAutomate() && no.length === 0) || g.some(ttOpen) ? `<button class="btn primary sm" data-sched="${esc(r.id)}">Automatizar</button>` : ''}</li>`; }).join('')}</ul>` : '<p class="small muted">Todo lo aprobado ya está programado.</p>'}</div>`;
 }
 export function bindReady(el, ctx) {
   el.querySelectorAll('[data-sched]').forEach((b) => b.addEventListener('click', async (e) => { e.stopPropagation(); await offerSchedule(rowsOf(b.dataset.sched)); ctx.rerender(); }));

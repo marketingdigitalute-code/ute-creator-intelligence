@@ -57,16 +57,16 @@ async function instagram(j: Job, c: Ctx): Promise<Result> {
 }
 
 async function facebook(j: Job, c: Ctx): Promise<Result> {
-  const s = { ...j.step };
+  const s = { ...j.step }; const story = j.format === 'historia'; // las historias no llevan texto
   if (!isVideo(j.media[0])) {
     // Facebook no permite preguntar si un intento cortado salió: lo confirma una persona.
     if (s.publishing) return { status: 'revisar', step: s, note: 'Facebook no confirmó si la publicación salió. Mírelo en la página antes de repetirla.' };
     s.photos ||= [];
     while (s.photos.length < j.media.length) { s.photos.push((await post(c, `${c.page}/photos`, { url: await c.url(j.media[s.photos.length].path), published: 'false' })).id); await c.save(s); }
     s.publishing = true; await c.save(s);
-    const p: Record<string, string> = { message: j.caption }; s.photos.forEach((id: string, i: number) => { p[`attached_media[${i}]`] = JSON.stringify({ media_fbid: id }); });
+    const p: Record<string, string> = story ? { photo_id: s.photos[0] } : { message: j.caption }; if (!story) s.photos.forEach((id: string, i: number) => { p[`attached_media[${i}]`] = JSON.stringify({ media_fbid: id }); });
     let id: string;
-    try { id = (await post(c, `${c.page}/feed`, p)).id; }
+    try { const r = await post(c, `${c.page}/${story ? 'photo_stories' : 'feed'}`, p); id = story ? String(r.post_id) : r.id; }
     catch (e) {
       if (e instanceof NoAnswer || (e instanceof MetaError && [1, 2].includes(e.code))) return { status: 'revisar', step: s, note: `Facebook no confirmó si la publicación salió (${(e as Error).message}). Mírelo en la página antes de repetirla.` };
       s.publishing = false; await c.save(s); throw e; // Facebook la rechazó: no salió
@@ -74,7 +74,8 @@ async function facebook(j: Job, c: Ctx): Promise<Result> {
     let permalink = null; try { permalink = (await get(c, id, 'permalink_url')).permalink_url || null; } catch { /* ya salió */ }
     return { status: 'publicado', step: s, external_id: id, permalink };
   }
-  if (!s.video) { s.video = (await post(c, `${c.page}/video_reels`, { upload_phase: 'start' })).video_id; await c.save(s); }
+  const edge = `${c.page}/${story ? 'video_stories' : 'video_reels'}`;
+  if (!s.video) { s.video = (await post(c, edge, { upload_phase: 'start' })).video_id; await c.save(s); }
   if (!s.uploaded) {
     // El archivo pasa directo del almacenamiento a Facebook, sin cargarlo entero en memoria.
     const f = await fetch(await c.url(j.media[0].path)); const size = f.headers.get('content-length');
@@ -94,7 +95,7 @@ async function facebook(j: Job, c: Ctx): Promise<Result> {
     if (st.publishing_phase?.status !== 'not_started') return { status: 'publicando', step: s, wait: 60 };
   }
   s.publishing = true; await c.save(s);
-  await post(c, `${c.page}/video_reels`, { upload_phase: 'finish', video_id: s.video, video_state: 'PUBLISHED', description: j.caption });
+  await post(c, edge, { upload_phase: 'finish', video_id: s.video, ...(story ? {} : { video_state: 'PUBLISHED', description: j.caption }) });
   s.finished = true; await c.save(s);
   return { status: 'publicando', step: s, wait: 60 };
 }
