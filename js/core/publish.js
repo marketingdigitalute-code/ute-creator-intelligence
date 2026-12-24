@@ -33,6 +33,24 @@ export function changesSince(j, r, accName = (x) => x, fmtName = (x) => x) {
   return out;
 }
 
+/** Lo que pide la red para cada tipo de post. */
+export const NEEDS = {
+  imagen: '1 imagen JPG o PNG, entre vertical 4:5 y horizontal 1.91:1.', carrusel: 'De 2 a 10 archivos, en el orden en que se verán. En Facebook, solo imágenes.',
+  reel: '1 video MP4 o MOV vertical 9:16, de 3 a 90 segundos.', video: '1 video MP4 o MOV de 3 a 90 segundos. Instagram y Facebook lo publican como reel.', historia: '1 imagen o 1 video vertical 9:16 de hasta 60 segundos. Sale sin copy.', tiktok: '1 video MP4 o MOV vertical 9:16.',
+};
+/** Lista de lo que ya tiene y lo que le falta a una pieza para salir: [[qué, listo, detalle]]. */
+export function needList(r, acc, now = new Date()) {
+  const { stop } = checkPiece({ ...r, status: 'aprobado' }, acc, now); const of = (re) => stop.filter((t) => re.test(t)).join(' '); const auto = isAuto(acc?.platform || r.platform);
+  const file = of(/arte o el video|archivos|solo archivo|una imagen|necesita un video|solo admite/), text = of(/copy|hashtags|menciones/), when = of(/hora/), type = of(/tipo de contenido|historias de Facebook/), conn = of(/conectada/);
+  const has = !!(r.media || []).length;
+  return [
+    ['Cuenta', !!acc && !conn, !acc ? 'Elija la cuenta.' : conn], ...(type ? [['Tipo de contenido', false, type]] : []),
+    [r.format === 'carrusel' ? 'Archivos' : 'Arte o video', has && !file, file || (has ? '' : 'Falta subir el arte o el video.')],
+    ...(r.format === 'historia' ? [] : [['Copy', !!(r.copy || '').trim() && !text, text || ((r.copy || '').trim() ? '' : 'Está vacío.')]]),
+    ['Fecha y hora', !!r.planned_date && !!r.planned_time && !when && (auto || planInstant(r) >= now), when || (!r.planned_date || !r.planned_time ? 'Elija el día y la hora.' : !auto && planInstant(r) < now ? 'La fecha y hora ya pasaron.' : '')],
+  ];
+}
+
 /** Qué impide programar una pieza (stop) y qué podría hacer que la red la rechace (warn). */
 export function checkPiece(r, acc, now = new Date()) {
   const stop = [], warn = []; const media = r.media || [], vids = media.filter(isVid), p = acc?.platform || r.platform, ig = p === 'instagram';
@@ -49,10 +67,16 @@ export function checkPiece(r, acc, now = new Date()) {
   else if (planInstant(r) < now) stop.push('La fecha y hora ya pasaron.');
   if (ig && (r.copy || '').length > 2200) stop.push('El copy supera los 2200 caracteres de Instagram.');
   if (ig && ((r.copy || '').match(/#[\p{L}\p{N}_]+/gu) || []).length > 30) stop.push('Instagram admite hasta 30 hashtags.');
+  if (ig && ((r.copy || '').match(/(^|[^\p{L}\p{N}_.])@[\w.]+/gu) || []).length > 20) stop.push('Instagram admite hasta 20 menciones.');
+  // Hay piezas donde se anotó la idea en el copy ("Reel donde los estudiantes…"): saldría tal cual a la vista de todos.
+  if (r.format !== 'historia' && /^\s*(reel|stor(y|ie)s?|historia|post|carrusel|video)\s+(de|del|donde|sobre|mostrando|con|para|que|en)\b/i.test(r.copy || '')) warn.push('El copy parece la descripción de la idea y se publicaría tal cual. Revíselo.');
   if (!(r.copy || '').trim() && r.format !== 'historia') warn.push('La pieza no tiene copy: saldrá sin texto.');
   for (const m of media) {
     const ratio = m.w && m.h ? m.w / m.h : null;
     if (ig && !isVid(m) && r.format !== 'historia' && ratio && (ratio < 0.795 || ratio > 1.92)) warn.push('Instagram puede rechazar la imagen: use proporción entre 4:5 y 1.91:1.');
+    if (isVid(m) && !ig && m.w && (Math.min(m.w, m.h) < 540 || Math.max(m.w, m.h) < 960)) warn.push('Facebook pide un video de al menos 540 × 960 píxeles y puede rechazar este.');
+    if ((['reel', 'video'].includes(r.format) || r.format === 'historia') && ratio && ratio > 0.7) warn.push('El archivo no es vertical (9:16): puede salir con franjas o recortado.');
+    if (isVid(m) && ig && m.dur > 900) warn.push('Instagram admite reels de hasta 15 minutos.');
     if (isVid(m) && !ig && m.dur > 90) warn.push('Facebook recomienda reels de hasta 90 segundos y puede rechazar este video.');
     if (isVid(m) && r.format === 'historia' && m.dur > 60) warn.push('Una historia de video dura hasta 60 segundos.');
     if (isVid(m) && m.dur && m.dur < 3) warn.push('El video dura menos de 3 segundos y la red puede rechazarlo.');

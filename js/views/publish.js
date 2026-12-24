@@ -3,7 +3,7 @@ import { esc, modal, toast, confirmBox } from '../ui/components.js';
 import { PLATFORMS, FORMATS } from '../core/analytics.js';
 import { store } from '../core/store.js';
 import { siblings } from '../core/plan-order.js';
-import { JOB, changesSince, checkPiece, isAuto, jobOf, liveJob, planInstant, planKey, staleJob } from '../core/publish.js';
+import { JOB, NEEDS, changesSince, checkPiece, isAuto, jobOf, liveJob, needList, planInstant, planKey, staleJob } from '../core/publish.js';
 import { bindTiktok, readyHtml, bindReady, tiktokLine, tiktokNotice } from './platforms.js';
 
 const BUCKET = 'plan-media';
@@ -48,12 +48,19 @@ export async function links(media, download = false) {
 export const mediaHtml = (media, url, edit) => media.map((m, i) => `<figure class="pb-m">${!url[m.path] ? '<div class="pb-x small muted">Archivo no disponible</div>' : m.type.startsWith('video/') ? `<video src="${esc(url[m.path])}" controls preload="metadata"></video>` : `<img src="${esc(url[m.path])}" alt="${esc(m.name)}">`}
   <figcaption class="small"><span title="${esc(m.name)}">${media.length > 1 ? `${i + 1}. ` : ''}${esc(m.name)}</span>${edit ? `${i ? `<button type="button" class="btn ghost sm" data-pbup="${i}" aria-label="Mover antes">‹</button>` : ''}<button type="button" class="btn ghost sm" data-pbdel="${i}" aria-label="Quitar archivo">✕</button>` : ''}</figcaption></figure>`).join('');
 
-/** Sección del editor de piezas. o = { r, saved, isDirty, touch, done }: r es la pieza en edición; saved(), la guardada (o null si es nueva). */
+/** Editor de piezas. o = { r, art, now, saved, isDirty, touch, redraw }: art es el espacio para cargar archivos; now(), la pieza como está en el formulario; saved(), la guardada (o null si es nueva). */
 export async function mountPublish(host, o) {
   if (!host || !canPublish()) return;
-  const { r } = o; r.media = r.media || []; let busy = '';
+  const { r, art } = o; r.media = r.media || []; let url = {};
+  // Se actualiza mientras se escribe: qué está listo y qué falta.
+  const need = () => {
+    const ul = host.querySelector('.pb-need'); if (!ul) return; const x = o.now(); const a = accOf(x.account_id); const w = checkPiece({ ...x, status: 'aprobado' }, a).warn;
+    const list = needList(x, a); host.firstElementChild.classList.toggle('is-dirty', o.isDirty()); host.querySelector('.pb-h').textContent = list.every((n) => n[1]) ? 'Lista para programar' : '¿Qué falta para publicarla?';
+    ul.innerHTML = `${list.map(([t, ok, why]) => `<li class="${ok ? 'ok' : ''}"><i>${ok ? '✓' : '○'}</i><b>${esc(t)}</b>${why ? ` <span>${esc(why)}</span>` : ''}</li>`).join('')}${w.map((t) => `<li class="pb-warn"><i>!</i><span>${esc(t)}</span></li>`).join('')}`;
+  };
+  const one = () => r.media.length === 1 && o.now().format !== 'carrusel'; // un solo archivo: subir otro lo reemplaza
   const draw = async () => {
-    const url = await links(r.media); if (!host.isConnected) return;
+    url = await links(r.media); if (!host.isConnected) return; const busy = r._busy || '';
     const saved = o.saved(); const rows = saved ? siblings(store.state.content_plan || [], saved) : [];
     const running = rows.some((x) => ['publicando', 'publicado', 'revisar'].includes(jobOf(store.state.publish_jobs, x.id)?.status));
     const line = (x) => {
@@ -62,30 +69,36 @@ export async function mountPublish(host, o) {
       if (live) return `<li><b>${esc(accName(x.account_id))}</b> ${chip(live)} <span class="small">${live.status === 'programado' ? `Sale el ${ecTime(live.scheduled_at)}. Autorizó ${esc(live.approved_by_name || 'un administrador')}.` : live.status === 'publicado' ? `${ecTime(live.published_at)} ${safeUrl(live.permalink) ? `<a href="${esc(live.permalink)}" target="_blank" rel="noopener">ver ↗</a>` : ''}` : esc(live.last_error || '')}</span>${store.isAdmin() ? jobActs(live) : ''}</li>`;
       const past = c.stop.filter((t) => t !== 'La fecha y hora ya pasaron.').length === 0;
       return `<li><b>${esc(accName(x.account_id))}</b> ${j && j.status !== 'publicado' ? `${chip(j.status === 'programado' ? { status: 'cancelado' } : j)} <span class="small">${esc(j.status === 'programado' ? 'La pieza cambió después de autorizarla' : j.last_error || '')}</span>` : ''}
-        ${c.stop.length ? `<span class="small pb-no">${c.stop.map(esc).join(' ')}</span>` : ''}${c.warn.length ? `<span class="small pb-warn">${c.warn.map(esc).join(' ')}</span>` : ''}
+        <span class="small pb-saved">${c.stop.length ? `<span class="pb-no">${c.stop.map(esc).join(' ')}</span>` : 'Lista para programar.'}</span><span class="small muted pb-unsaved">Hay cambios sin guardar.</span>
         ${store.isAdmin() && past ? `<span class="row pb-acts">${!c.stop.length ? `<button type="button" class="btn primary sm" data-pbgo="${esc(x.id)}">${staleJob(store.state.publish_jobs, x) ? 'Actualizar publicación' : 'Autorizar y programar'}</button>` : ''}<button type="button" class="btn sm" data-pbnow="${esc(x.id)}">Publicar ahora</button></span>` : ''}</li>`;
     };
-    host.innerHTML = `<div class="pb"><div class="small" style="font-weight:700">Arte o video para publicar</div>
-      <div class="pb-ms">${mediaHtml(r.media, url, !running)}${running ? '' : `<label class="btn sm pb-add">${busy || '+ Subir archivo'}<input type="file" accept="image/*,video/mp4,video/quicktime" multiple hidden ${busy ? 'disabled' : ''}></label>`}</div>
-      ${rows.length ? `<div class="small" style="font-weight:700;margin-top:10px">Publicación automática</div>${isOn() ? '' : '<p class="small pb-warn">Está apagada. Un administrador la enciende en Configuración › Integraciones API.</p>'}
-        <ul class="pb-l">${rows.map(line).join('')}</ul>${store.isAdmin() ? '' : '<p class="small muted">Solo el administrador autoriza lo que se publica. Si cambia una pieza ya autorizada, tendrá que autorizarla otra vez.</p>'}` : '<p class="small muted">Guarde la pieza para poder programarla.</p>'}</div>`;
-    host.querySelector('input[type=file]')?.addEventListener('change', async (e) => {
-      const files = [...e.target.files]; o.touch();
-      for (const [i, f] of files.entries()) { busy = `Subiendo ${i + 1} de ${files.length}…`; await draw(); try { r.media = [...r.media, await upload(f)]; } catch (err) { toast(`${f.name}: ${err.message}`, 'err'); } }
-      busy = ''; await draw(); toast('Pulse Guardar para dejar los archivos en la pieza.');
-    });
-    host.querySelectorAll('[data-pbdel]').forEach((b) => b.addEventListener('click', () => { r.media = r.media.filter((_, i) => i !== +b.dataset.pbdel); o.touch(); draw(); }));
-    host.querySelectorAll('[data-pbup]').forEach((b) => b.addEventListener('click', () => { const i = +b.dataset.pbup; const m = [...r.media]; [m[i - 1], m[i]] = [m[i], m[i - 1]]; r.media = m; o.touch(); draw(); }));
-    bindTiktok(host, () => draw(), () => !busy && !o.isDirty());
+    art.innerHTML = `<div class="qa-lab">Arte o video</div>${r.media.length ? `<div class="pb-ms">${mediaHtml(r.media, url, !running)}</div>` : ''}
+      ${running ? '' : `<label class="pb-drop ${busy ? 'is-busy' : ''}"><b>${busy || (one() ? 'Cambiar archivo' : r.media.length ? '+ Agregar otro archivo' : 'Suba aquí el arte o el video')}</b><span>Arrastre el archivo o haga clic para elegirlo. ${esc(NEEDS[o.now().format] || '')} Hasta 50 MB por archivo.</span><input type="file" accept="image/*,video/mp4,video/quicktime" multiple hidden ${busy ? 'disabled' : ''}></label>`}`;
+    host.innerHTML = `<div class="pb"><div class="small pb-h" style="font-weight:700"></div><ul class="pb-need"></ul>
+      ${rows.length ? `<div class="small" style="font-weight:700;margin-top:10px">Estado en cada cuenta</div>${isOn() ? '' : '<p class="small pb-warn">Está apagada. Un administrador la enciende en Configuración › Integraciones API.</p>'}
+        <ul class="pb-l">${rows.map(line).join('')}</ul>${store.isAdmin() ? '' : '<p class="small muted">Solo el administrador autoriza lo que se publica. Si cambia una pieza ya autorizada, tendrá que autorizarla otra vez.</p>'}` : ''}</div>`;
+    need();
+    const drop = art.querySelector('.pb-drop'); const add = async (files) => {
+      if (!files.length || r._busy) return; o.touch(); const swap = files.length === 1 && one();
+      for (const [i, f] of files.entries()) { r._busy = `Subiendo ${i + 1} de ${files.length}…`; await draw(); try { const up = await upload(f); r.media = swap ? [up] : [...r.media, up]; } catch (err) { toast(`${f.name}: ${err.message}`, 'err'); } }
+      r._busy = ''; if (host.isConnected) await draw(); else o.redraw();
+    };
+    drop?.querySelector('input').addEventListener('change', (e) => { e.stopPropagation(); add([...e.target.files]); });
+    drop?.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('is-over'); }); drop?.addEventListener('dragleave', () => drop.classList.remove('is-over'));
+    drop?.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('is-over'); add([...e.dataTransfer.files]); });
+    art.querySelectorAll('[data-pbdel]').forEach((b) => b.addEventListener('click', () => { r.media = r.media.filter((_, i) => i !== +b.dataset.pbdel); o.touch(); draw(); }));
+    art.querySelectorAll('[data-pbup]').forEach((b) => b.addEventListener('click', () => { const i = +b.dataset.pbup; const m = [...r.media]; [m[i - 1], m[i]] = [m[i], m[i - 1]]; r.media = m; o.touch(); draw(); }));
+    bindTiktok(host, () => draw(), () => !r._busy && !o.isDirty());
     host.querySelectorAll('[data-pbgo],[data-pbnow]').forEach((b) => b.addEventListener('click', () => authorize(rows.find((x) => x.id === (b.dataset.pbgo || b.dataset.pbnow)), !!b.dataset.pbnow)));
     bindJobActs(host, draw);
   };
   const authorize = async (x, now) => {
-    if (busy) return toast('Espere a que termine de subir el archivo.');
+    if (r._busy) return toast('Espere a que termine de subir el archivo.');
     if (o.isDirty()) return toast('Guarde primero los cambios de la pieza y vuelva a abrirla.');
     await askAuthorize([x], now); draw();
   };
-  await draw(); await reload(); if (host.isConnected && !busy) draw();
+  for (const ev of ['input', 'change']) o.form.addEventListener(ev, () => setTimeout(need)); // después de que el editor anote que hay cambios
+  await draw(); await reload(); if (host.isConnected && !r._busy) draw();
 }
 
 /** Muestra lo que va a salir (y qué cambió, si ya estaba programado) y pide la autorización. rows: la misma pieza en una o varias cuentas. */

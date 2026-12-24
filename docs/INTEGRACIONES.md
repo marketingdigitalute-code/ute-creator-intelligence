@@ -113,11 +113,13 @@ Cómo protege las cuentas:
 Instalación (una vez):
 1. **Base de datos**: ejecute `supabase/auto-publish.sql` en SQL Editor.
 2. **Función**: cree la función `auto-publish` con `supabase/dashboard/auto-publish.ts` y desactive "Verify JWT" (hace su propio control). Con la CLI: `supabase functions deploy auto-publish --no-verify-jwt`.
-3. **Token**: genere uno nuevo para el mismo usuario del sistema con `instagram_basic`, `instagram_content_publish`, `pages_show_list`, `pages_read_engagement`, `pages_manage_posts` y `business_management`. Guárdelo como secreto `META_PUBLISH_TOKEN`. El de métricas (`META_ACCESS_TOKEN`) no se toca. Para Instagram, Meta también menciona `ads_management` y `ads_read` cuando el acceso a la página viene del Business Manager; agréguelos solo si la prueba los pide, porque dan acceso a la pauta.
+3. **Token**: la app de ARTI es "UTE Creator Intelligence" (ID 1143645718577634) y no está en el portafolio de la UTE, por eso no aparece en "Usuarios del sistema". Genere el token en el Explorador de Graph con esa app y extiéndalo en el Depurador (dura unos 60 días). Permisos: `instagram_basic`, `instagram_content_publish`, `pages_show_list`, `pages_read_engagement`, `pages_manage_posts` y `business_management`. Guárdelo como secreto `META_PUBLISH_TOKEN`. El de métricas (`META_ACCESS_TOKEN`) no se toca. Para Instagram, Meta también menciona `ads_management` y `ads_read` cuando el acceso a la página viene del Business Manager; agréguelos solo si la prueba los pide, porque dan acceso a la pauta.
 4. **Revisar conexión** en Configuración > Integraciones API: muestra permisos y cuentas sin publicar.
 5. **Encender**, autorizar una sola pieza de prueba y comprobarla en la red antes de usarlo con las demás.
 
 (probable) Como la app solo maneja cuentas propias, basta el acceso estándar y no hace falta la revisión de Meta. Lo confirma la primera publicación.
+
+En la pieza, "Lo que se publica" reúne red, cuenta, tipo, archivo, copy, día y hora, y dice qué falta según lo que pide Meta ([Instagram](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media), [Reels de Facebook](https://developers.facebook.com/documentation/video-api/guides/reels-publishing), revisado el 24 dic 2026). Título, pilar, idea, guion y objetivo son apoyo interno y nunca se envían. **Guardar y programar** (solo administrador) aprueba la pieza y pide la autorización con la vista previa.
 
 Qué admite: post, carrusel (2 a 10) y reel en ambas redes; historias solo en Instagram. Las imágenes se convierten a JPG. Los videos deben ser MP4 o MOV y, en el plan gratuito de Supabase, de hasta 50 MB. Los archivos se borran de ARTI 7 días después de publicarse, salvo que otra pieza los use; la publicación sigue en la red. No admite música de la biblioteca de Instagram, etiquetas de producto ni colaboradores.
 

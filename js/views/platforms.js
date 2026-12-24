@@ -38,13 +38,25 @@ export function bindPlatforms(f, ctx, getFormat, setFormat) {
 }
 
 /** Después de guardar: pregunta por las otras redes y, si ya está aprobada, si la deja programada. */
-export async function afterSave(ctx, id, { isNew = false, approved = false }) {
+export async function afterSave(ctx, id, { isNew = false, approved = false, art = false }) {
   try {
     let rows = rowsOf(id); const r = rows.find((x) => x.id === id); if (!r || r.status === 'publicado') return;
     const now = approved && r.status === 'aprobado';
     if (rows.length === 1 && (isNew || now) && store.planHas('multi_id') && await askMore(ctx, r)) { rows = rowsOf(id); ctx.rerender(); }
-    if (r.status === 'aprobado' && (isNew || now)) { await offerSchedule(rows); ctx.rerender(); }
+    if (r.status === 'aprobado' && (isNew || now || art)) { await offerSchedule(rows); ctx.rerender(); }
   } catch (e) { toast('La pieza quedó guardada, pero no se pudo completar: ' + e.message, 'err'); }
+}
+
+/** Botón "Guardar y programar" del administrador: la pieza ya se guardó aprobada; pide la autorización con la vista previa. */
+export async function scheduleNow(ctx, id) {
+  try {
+    const rows = rowsOf(id), jobs = store.state.publish_jobs; const auto = rows.filter((r) => isAuto(r.platform) && !liveJob(jobs, r)), tt = rows.filter(ttOpen); const groups = new Map();
+    if (!auto.length && !tt.length) toast('Ya estaba programada y no cambió nada.');
+    for (const r of auto) { const no = checkPiece(r, accOf(r.account_id)).stop; if (no.length) toast(`${accName(r.account_id)}: ${no.join(' ')}`, 'err'); else groups.set(r.format, [...(groups.get(r.format) || []), r]); }
+    for (const g of groups.values()) await askAuthorize(g);
+    for (const r of tt) await tiktokPack(r);
+    ctx.rerender();
+  } catch (e) { toast('La pieza quedó guardada, pero no se pudo programar: ' + e.message, 'err'); }
 }
 
 function askMore(ctx, r) {

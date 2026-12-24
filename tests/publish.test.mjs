@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { bundle } from '../supabase/dashboard/build.mjs';
-import { changesSince, checkPiece, jobOf, liveJob, missingPlatforms, pairAccount, staleJob, tiktokNote, tiktokState } from '../js/core/publish.js';
+import { changesSince, checkPiece, jobOf, liveJob, missingPlatforms, needList, pairAccount, staleJob, tiktokNote, tiktokState } from '../js/core/publish.js';
 
 function fakeDb(T) {
   const from = (t) => {
@@ -159,4 +159,31 @@ test('TikTok: la marca de programada deja de valer si la pieza cambia', () => {
   assert.equal(tiktokState(ev, { ...r, sort_order: 4, title: 'Otro' }), 'lista'); // no afecta a lo que está en TikTok
   for (const c of [{ copy: 'Chao' }, { planned_time: '19:00' }, { planned_date: '2026-12-27' }, { media: [{ path: 'b.mp4' }] }]) assert.equal(tiktokState(ev, { ...r, ...c }), 'cambio');
   assert.equal(tiktokState(ev, { ...r, id: 'q' }), 'pendiente');
+});
+
+test('lo que falta para publicar: archivo, copy y hora según el tipo de post', () => {
+  const now = new Date('2027-01-10T12:00:00Z'); const ig = { platform: 'instagram', api_enabled: true, external_id: '1' }, fb = { ...ig, platform: 'facebook' };
+  const r = { platform: 'instagram', format: 'imagen', status: 'idea', planned_date: '2027-01-15', planned_time: '', copy: '', media: [] };
+  const falta = (x, a = ig) => needList(x, a, now).filter(([, ok]) => !ok).map(([k]) => k);
+  assert.deepEqual(falta(r), ['Arte o video', 'Copy', 'Fecha y hora']);
+  const img = { path: 'a.jpg', type: 'image/jpeg', w: 1080, h: 1350 }, vid = { path: 'v.mp4', type: 'video/mp4', w: 1080, h: 1920, dur: 20 };
+  const ok = { ...r, planned_time: '18:00', copy: 'Hola', media: [img] };
+  assert.deepEqual(falta(ok), []); assert.deepEqual(falta({ ...ok, format: 'reel' }), ['Arte o video']); assert.deepEqual(falta({ ...ok, format: 'carrusel' }), ['Archivos']);
+  assert.deepEqual(falta({ ...ok, format: 'historia', copy: '' }), []); assert.deepEqual(falta({ ...ok, format: 'historia' }, fb), ['Tipo de contenido']);
+  assert.deepEqual(falta({ ...ok, planned_date: '2027-01-01' }), ['Fecha y hora']); assert.deepEqual(falta(ok, null), ['Cuenta']);
+  const warn = (x, a) => checkPiece({ ...x, status: 'aprobado' }, a, now).warn.join(' ');
+  assert.match(warn({ ...ok, copy: 'Reel donde los estudiantes cuentan' }, ig), /descripción de la idea/); assert.equal(warn({ ...ok, copy: 'Reels, carruseles y más' }, ig), '');
+  const reel = { ...ok, format: 'reel', media: [vid] }; assert.equal(warn(reel, fb), '');
+  assert.match(warn({ ...reel, media: [{ ...vid, w: 480, h: 854 }] }, fb), /540/); assert.match(warn({ ...reel, media: [{ ...vid, w: 1920, h: 1080 }] }, ig), /vertical/);
+  assert.match(checkPiece({ ...ok, status: 'aprobado', copy: '@a '.repeat(21) }, ig, now).stop.join(), /20 menciones/);
+});
+
+test('el copy llega a Meta tal cual, con espacios y saltos de línea', async () => {
+  const caption = '¿Lista?  Dos espacios\n\n\nTercera línea 👩‍🍳\n   con sangría\n\n#UTE & más 100%+'; const old = globalThis.fetch; const sent = [];
+  globalThis.fetch = async (url, init) => { if (init?.body) { const b = new URLSearchParams(init.body.toString()); if (b.has('caption')) sent.push(b.get('caption')); if (b.has('message')) sent.push(b.get('message')); } return new Response(JSON.stringify({ id: '9', status_code: 'FINISHED' })); };
+  try {
+    const { advance } = await import('../supabase/functions/_shared/publish.ts'); const c = { page: '1', token: 't', graph: 'https://g', upload: 'https://u', url: async () => 'https://x/a.jpg', save: async () => {} };
+    for (const platform of ['instagram', 'facebook']) await advance({ id: 'j', platform, format: 'imagen', caption, media: [{ path: 'a.jpg', type: 'image/jpeg' }], step: {} }, c);
+  } finally { globalThis.fetch = old; }
+  assert.deepEqual(sent, [caption, caption]);
 });
