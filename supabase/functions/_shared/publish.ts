@@ -10,7 +10,7 @@ export class MetaError extends Error {
 /** No hubo respuesta clara de Meta (corte de red o tiempo agotado): no se sabe si la acción se hizo. */
 export class NoAnswer extends Error {}
 
-export type Job = { id: string; platform: string; format: string; caption: string; media: { path: string; type: string }[]; step: any };
+export type Job = { id: string; platform: string; format: string; caption: string; media: { path: string; type: string }[]; step: any; audio?: { id: string; mode?: string } | null };
 export type Ctx = { page: string; token: string; url: (path: string) => Promise<string>; save: (step: any) => Promise<void>; graph: string; upload: string };
 export type Result = { status: 'publicando' | 'publicado' | 'revisar'; step: any; wait?: number; external_id?: string | null; permalink?: string | null; note?: string };
 
@@ -27,6 +27,14 @@ const get = (c: Ctx, path: string, fields: string) => call(`${c.graph}/${path}?$
 const post = (c: Ctx, path: string, p: Record<string, string>) => call(`${c.graph}/${path}`, { method: 'POST', body: new URLSearchParams({ ...p, access_token: c.token }) });
 const isVideo = (m: { type: string }) => m.type.startsWith('video/');
 
+/** Canción de un reel. Meta pide volúmenes de 1 a 100: "principal" deja el sonido del video casi en silencio. */
+const tune = (a: Job['audio']): Record<string, string> => (a?.id ? { audio_configuration: JSON.stringify({ audio_id: a.id, ...(a.mode === 'fondo' ? { audio_volume: 25, video_volume: 100 } : { audio_volume: 100, video_volume: 1 }) }) } : {});
+/** Música que Instagram autoriza para publicar desde otras apps. Sin texto, devuelve lo que está en tendencia. */
+export async function searchAudio(c: Pick<Ctx, 'page' | 'token' | 'graph'>, q: string) {
+  const r = await call(`${c.graph}/ig_audio?${new URLSearchParams({ audio_type: 'music', user_id: c.page, ...(q ? { search_query: q } : {}), access_token: c.token })}`);
+  return (r.audio || r.data || []).filter((a: any) => a.audio_id && a.title).slice(0, 40).map((a: any) => ({ id: String(a.audio_id), title: String(a.title).slice(0, 120), artist: String(a.display_artist || '').slice(0, 120), ms: Number(a.duration_in_ms) || null, preview: a.download_url || null, cover: a.cover_artwork_thumbnail_uri || a.cover_artwork_thumbnail_url || null }));
+}
+
 async function instagram(j: Job, c: Ctx): Promise<Result> {
   const s = { ...j.step };
   const status = async (id: string) => (await get(c, id, 'status_code,status')) as { status_code: string; status?: string };
@@ -42,7 +50,7 @@ async function instagram(j: Job, c: Ctx): Promise<Result> {
   }
   if (!s.container) {
     const m = j.media[0]; const u = await c.url(m.path); const src = isVideo(m) ? { video_url: u } : { image_url: u };
-    const p = j.format === 'historia' ? { media_type: 'STORIES', ...src } : isVideo(m) ? { media_type: 'REELS', ...src, share_to_feed: 'true', caption: j.caption } : { ...src, caption: j.caption };
+    const p = j.format === 'historia' ? { media_type: 'STORIES', ...src } : isVideo(m) ? { media_type: 'REELS', ...src, share_to_feed: 'true', caption: j.caption, ...tune(j.audio) } : { ...src, caption: j.caption };
     s.container = (await post(c, `${c.page}/media`, p as Record<string, string>)).id; await c.save(s);
   }
   const x = await status(s.container);

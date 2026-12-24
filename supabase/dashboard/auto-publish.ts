@@ -111,7 +111,7 @@ export class MetaError extends Error {
 /** No hubo respuesta clara de Meta (corte de red o tiempo agotado): no se sabe si la acción se hizo. */
 export class NoAnswer extends Error {}
 
-export type Job = { id: string; platform: string; format: string; caption: string; media: { path: string; type: string }[]; step: any };
+export type Job = { id: string; platform: string; format: string; caption: string; media: { path: string; type: string }[]; step: any; audio?: { id: string; mode?: string } | null };
 export type Ctx = { page: string; token: string; url: (path: string) => Promise<string>; save: (step: any) => Promise<void>; graph: string; upload: string };
 export type Result = { status: 'publicando' | 'publicado' | 'revisar'; step: any; wait?: number; external_id?: string | null; permalink?: string | null; note?: string };
 
@@ -128,6 +128,14 @@ const get = (c: Ctx, path: string, fields: string) => call(`${c.graph}/${path}?$
 const post = (c: Ctx, path: string, p: Record<string, string>) => call(`${c.graph}/${path}`, { method: 'POST', body: new URLSearchParams({ ...p, access_token: c.token }) });
 const isVideo = (m: { type: string }) => m.type.startsWith('video/');
 
+/** Canción de un reel. Meta pide volúmenes de 1 a 100: "principal" deja el sonido del video casi en silencio. */
+const tune = (a: Job['audio']): Record<string, string> => (a?.id ? { audio_configuration: JSON.stringify({ audio_id: a.id, ...(a.mode === 'fondo' ? { audio_volume: 25, video_volume: 100 } : { audio_volume: 100, video_volume: 1 }) }) } : {});
+/** Música que Instagram autoriza para publicar desde otras apps. Sin texto, devuelve lo que está en tendencia. */
+export async function searchAudio(c: Pick<Ctx, 'page' | 'token' | 'graph'>, q: string) {
+  const r = await call(`${c.graph}/ig_audio?${new URLSearchParams({ audio_type: 'music', user_id: c.page, ...(q ? { search_query: q } : {}), access_token: c.token })}`);
+  return (r.audio || r.data || []).filter((a: any) => a.audio_id && a.title).slice(0, 40).map((a: any) => ({ id: String(a.audio_id), title: String(a.title).slice(0, 120), artist: String(a.display_artist || '').slice(0, 120), ms: Number(a.duration_in_ms) || null, preview: a.download_url || null, cover: a.cover_artwork_thumbnail_uri || a.cover_artwork_thumbnail_url || null }));
+}
+
 async function instagram(j: Job, c: Ctx): Promise<Result> {
   const s = { ...j.step };
   const status = async (id: string) => (await get(c, id, 'status_code,status')) as { status_code: string; status?: string };
@@ -143,7 +151,7 @@ async function instagram(j: Job, c: Ctx): Promise<Result> {
   }
   if (!s.container) {
     const m = j.media[0]; const u = await c.url(m.path); const src = isVideo(m) ? { video_url: u } : { image_url: u };
-    const p = j.format === 'historia' ? { media_type: 'STORIES', ...src } : isVideo(m) ? { media_type: 'REELS', ...src, share_to_feed: 'true', caption: j.caption } : { ...src, caption: j.caption };
+    const p = j.format === 'historia' ? { media_type: 'STORIES', ...src } : isVideo(m) ? { media_type: 'REELS', ...src, share_to_feed: 'true', caption: j.caption, ...tune(j.audio) } : { ...src, caption: j.caption };
     s.container = (await post(c, `${c.page}/media`, p as Record<string, string>)).id; await c.save(s);
   }
   const x = await status(s.container);
@@ -209,6 +217,7 @@ export const PUBLISH_SCOPES = ['instagram_basic', 'instagram_content_publish', '
 // auto-publish · Publica en Instagram y Facebook las piezas que el administrador autorizó, a su hora.
 // La llama el programador cada minuto (supabase/auto-publish.sql). Solo toma lo que está en publish_jobs,
 // donde únicamente un administrador puede escribir, y publica la copia exacta que se autorizó.
+// Con {"mode":"audio"} busca canciones para un reel de Instagram; lo puede usar quien tiene permiso de automatizar en esa cuenta.
 // Con {"mode":"check"} revisa token, permisos y cuentas SIN publicar nada (botón "Revisar conexión").
 //
 // Secretos: META_PUBLISH_TOKEN (token con permisos de publicación; es aparte del que lee métricas),
@@ -227,6 +236,17 @@ async function pages(token: string) {
   return out;
 }
 const pageOf = (ps: any[], acc: any) => ps.find((p) => (acc.platform === 'facebook' ? p.id : p.instagram_business_account?.id) === acc.external_id);
+
+/** Cuenta de Instagram en la que esta persona puede automatizar, o null. Misma regla que can_publish() en la base. */
+async function mine(db: any, req: Request, id: string) {
+  const { data: { user } } = await db.auth.getUser((req.headers.get('Authorization') || '').replace('Bearer ', '')); if (!user) return null;
+  const { data: p } = await db.from('profiles').select('role,can_publish,creator_id').eq('id', user.id).maybeSingle(); if (!p) return null;
+  if (p.role !== 'admin') {
+    if (!p.can_publish || !['analista', 'creador'].includes(p.role)) return null;
+    if (p.role === 'creador') { const { data: own } = p.creator_id ? await db.from('creator_accounts').select('account_id').eq('creator_id', p.creator_id).eq('account_id', id).maybeSingle() : { data: null }; if (!own) return null; }
+  }
+  return (await db.from('social_accounts').select('*').eq('id', id).eq('platform', 'instagram').eq('api_enabled', true).maybeSingle()).data;
+}
 
 async function check(db: any, token: string) {
   const perms = (await call(`${G}/me/permissions?${new URLSearchParams({ access_token: token })}`)).data || [];
@@ -270,9 +290,17 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   const db = admin();
   try {
-    await authorize(req, db);
     const token = Deno.env.get('META_PUBLISH_TOKEN');
     const body = await req.json().catch(() => ({}));
+    if (body.mode === 'audio') {
+      const acc = await mine(db, req, String(body.account_id || '')); if (!acc) return json({ error: 'No tiene permiso para automatizar en esta cuenta.' }, 403);
+      if (!token) return json({ error: 'Falta el secreto META_PUBLISH_TOKEN en Supabase.' });
+      try {
+        const page = pageOf(await pages(token), acc); if (!page) return json({ error: 'El token de publicación no tiene acceso a esta cuenta.' });
+        return json({ audio: await searchAudio({ page: acc.external_id, token: page.access_token, graph: G }, String(body.q || '').slice(0, 80)) });
+      } catch (e) { return json({ error: `Instagram no entregó la música: ${(e as Error).message}` }); }
+    }
+    await authorize(req, db);
     if (body.mode === 'check') {
       if (!token) return json({ error: 'Falta el secreto META_PUBLISH_TOKEN en Supabase.' });
       try { return json(await check(db, token)); } catch (e) { return json({ error: `Meta respondió: ${(e as Error).message}` }); }

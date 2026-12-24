@@ -7,28 +7,31 @@ const isVid = (m) => (m.type || '').startsWith('video/');
 /** Ecuador no tiene horario de verano: siempre UTC-5. */
 export const planInstant = (r) => new Date(`${r.planned_date}T${r.planned_time || '00:00'}:00-05:00`);
 
-/** Margen para programar: la red necesita tiempo para recibir el archivo. El reloj ofrece desde 10 minutos; al confirmar se acepta algo menos por lo que tarde la persona. */
-export const LEAD_MIN = 10;
+/** Margen para programar, en minutos. ARTI revisa la cola cada minuto; al confirmar se acepta algo menos por lo que tarde la persona. */
+export const LEAD_MIN = 5;
 const EC = 5 * 36e5; const p2 = (n) => String(n).padStart(2, '0');
-/** Primer momento que se puede elegir, en hora de Ecuador y en pasos de 5 minutos. */
+/** Primer minuto que se puede elegir, en hora de Ecuador. */
 export function firstSlot(now = new Date()) {
-  const d = new Date(Math.ceil((now.getTime() + LEAD_MIN * 6e4) / 3e5) * 3e5 - EC);
+  const d = new Date(Math.ceil((now.getTime() + LEAD_MIN * 6e4) / 6e4) * 6e4 - EC);
   return { date: d.toISOString().slice(0, 10), h: d.getUTCHours(), m: d.getUTCMinutes() };
 }
-/** Horas y minutos que ofrece el reloj para un día (y una hora). Los días pasados no ofrecen nada. */
+/** Horas y minutos que ofrece el reloj para un día (y una hora): cualquier minuto desde el primero posible. Los días pasados no ofrecen nada. */
 export function slots(date, hour = null, now = new Date()) {
   const f = firstSlot(now); const day = date < f.date ? -1 : date > f.date ? 1 : 0;
   const hours = Array.from({ length: 24 }, (_, i) => i).filter((h) => day > 0 || (day === 0 && h >= f.h)).map(p2);
-  const minutes = Array.from({ length: 12 }, (_, i) => i * 5).filter((m) => day > 0 || (day === 0 && (hour === null || +hour > f.h || (+hour === f.h && m >= f.m)))).map(p2);
+  const minutes = Array.from({ length: 60 }, (_, i) => i).filter((m) => day > 0 || (day === 0 && (hour === null || +hour > f.h || (+hour === f.h && m >= f.m)))).map(p2);
   return { hours, minutes };
 }
 
+/** La canción solo aplica a reels de Instagram: es lo único que admite la API de Meta. */
+export const audioFor = (r) => (r.platform === 'instagram' && ['reel', 'video'].includes(r.format) && r.audio?.id ? r.audio : null);
+const song = (a) => (a ? `${a.id}|${a.mode || ''}` : '');
 /** Última autorización de una pieza. */
 export const jobOf = (jobs, planId) => (jobs || []).filter((j) => j.plan_id === planId).sort((a, b) => (a.approved_at < b.approved_at ? 1 : -1))[0] || null;
 /** ¿Hay una publicación viva? Si la pieza cambió después de autorizarla, la base ya la anuló aunque la pantalla no se haya recargado. */
 export function liveJob(jobs, r) {
   const j = jobOf(jobs, r.id); if (!j || ['error', 'cancelado'].includes(j.status)) return null;
-  if (j.status === 'programado' && (j.caption !== (r.copy || '') || j.planned_key !== planKey(r) || j.format !== r.format || j.account_id !== r.account_id || j.media.map((m) => m.path).join() !== (r.media || []).map((m) => m.path).join())) return null;
+  if (j.status === 'programado' && (j.caption !== (r.copy || '') || j.planned_key !== planKey(r) || j.format !== r.format || j.account_id !== r.account_id || song(j.audio) !== song(audioFor(r)) || j.media.map((m) => m.path).join() !== (r.media || []).map((m) => m.path).join())) return null;
   return j;
 }
 
@@ -49,6 +52,7 @@ export function changesSince(j, r, accName = (x) => x, fmtName = (x) => x) {
   if (j.account_id !== r.account_id) out.push(['Cuenta', accName(j.account_id), accName(r.account_id)]);
   if (j.format !== r.format) out.push(['Formato', fmtName(j.format), fmtName(r.format)]);
   if (j.caption !== (r.copy || '')) out.push(['Texto', j.caption || '(sin texto)', r.copy || '(sin texto)']);
+  const tune = (a) => (a ? `${a.title} (${a.mode === 'fondo' ? 'de fondo' : 'principal'})` : '(sin canción)'); if (song(j.audio) !== song(audioFor(r))) out.push(['Música', tune(j.audio), tune(audioFor(r))]);
   const files = (m) => (m || []).map((x) => x.path).join();
   if (files(j.media) !== files(r.media)) out.push(['Arte o video', (j.media || []).map((x) => x.name || 'archivo').join(', '), (r.media || []).map((x) => x.name || 'archivo').join(', ') || '(sin archivo)']);
   return out;
@@ -86,7 +90,7 @@ export function checkPiece(r, acc, now = new Date()) {
   else if (['reel', 'video'].includes(r.format) && !vids.length) stop.push('Este formato necesita un video.');
   if (!r.planned_time) stop.push('Falta la hora de publicación.');
   else if (planInstant(r) < now) stop.push('La fecha y hora ya pasaron.');
-  else if (planInstant(r) - now < 5 * 6e4) stop.push(`Elija una hora desde ${LEAD_MIN} minutos en adelante.`);
+  else if (planInstant(r) - now < 2 * 6e4) stop.push(`Elija una hora desde ${LEAD_MIN} minutos en adelante.`);
   if (ig && (r.copy || '').length > 2200) stop.push('El copy supera los 2200 caracteres de Instagram.');
   if (ig && ((r.copy || '').match(/#[\p{L}\p{N}_]+/gu) || []).length > 30) stop.push('Instagram admite hasta 30 hashtags.');
   if (ig && ((r.copy || '').match(/(^|[^\p{L}\p{N}_.])@[\w.]+/gu) || []).length > 20) stop.push('Instagram admite hasta 20 menciones.');

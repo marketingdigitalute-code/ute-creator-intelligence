@@ -5,7 +5,7 @@
 -- Reglas que impone la base:
 --   1. Programa el administrador, o un usuario con el permiso "can_publish" (se cambia en Configuración > Usuarios).
 --   2. Un creador solo en cuentas asignadas a él (creator_accounts), aunque manipule la app.
---   3. Nunca en el pasado: la pantalla pide 10 minutos de margen y la base exige al menos 4.
+--   3. Nunca en el pasado: la pantalla ofrece desde 5 minutos y la base rechaza lo que ya pasó.
 --   4. "Detener todo" sigue siendo del administrador y frena a todos.
 
 -- Los usuarios que ya existen quedan con el permiso; los que se creen después empiezan sin él.
@@ -67,7 +67,7 @@ begin
   else
     if c.planned_time is null then raise exception 'Falta la hora de publicación.'; end if;
     ts := (c.planned_date::text || ' ' || c.planned_time)::timestamp at time zone 'America/Guayaquil';
-    if ts < now() + interval '4 minutes' then raise exception 'Elija una hora desde 10 minutos en adelante.'; end if;
+    if ts < now() then raise exception 'Esa hora ya pasó. Elija una desde 5 minutos en adelante.'; end if;
   end if;
   if c.status <> 'aprobado' then
     perform set_config('arti.authorizing', c.id::text, true);

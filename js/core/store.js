@@ -115,7 +115,7 @@ export const store = {
     const tried = new Set(); // por llamada: varias a la vez pueden descubrir la misma columna faltante
     for (;;) {
       try { return await fn(); } catch (e) {
-        const c = ['updated_by_name', 'sort_order', 'multi_id'].find((k) => !tried.has(k) && (e.message || '').includes(k));
+        const c = ['updated_by_name', 'sort_order', 'multi_id', 'audio'].find((k) => !tried.has(k) && (e.message || '').includes(k));
         if (!c) throw e; tried.add(c); this._missing.add(c);
       }
     }

@@ -204,14 +204,15 @@ test('el copy llega a Meta tal cual, con espacios y saltos de línea', async () 
   assert.deepEqual(sent, [caption, caption]);
 });
 
-test('el reloj solo ofrece desde 10 minutos en adelante, en hora de Ecuador', () => {
-  const now = new Date('2027-01-10T21:47:00Z'); // 16:47 en Ecuador
-  assert.deepEqual(firstSlot(now), { date: '2027-01-10', h: 17, m: 0 });
-  assert.equal(slots('2027-01-10', null, now).hours[0], '17'); assert.deepEqual(slots('2027-01-09', null, now), { hours: [], minutes: [] }); assert.equal(slots('2027-01-11', '00', now).hours.length, 24);
-  const b = new Date('2027-01-10T21:32:00Z'); assert.deepEqual(slots('2027-01-10', '16', b).minutes, ['45', '50', '55']); assert.equal(slots('2027-01-10', '17', b).minutes.length, 12);
-  assert.equal(firstSlot(new Date('2027-01-11T04:55:00Z')).date, '2027-01-11'); // 23:55: ya ofrece el día siguiente
-  const r = { platform: 'instagram', format: 'imagen', status: 'aprobado', planned_date: '2027-01-10', planned_time: '16:50', copy: 'x', media: [{ path: 'a', type: 'image/jpeg' }] };
-  assert.match(checkPiece(r, { platform: 'instagram', api_enabled: true, external_id: '1' }, now).stop.join(), /10 minutos/);
+test('el reloj ofrece cualquier minuto desde 5 minutos en adelante, en hora de Ecuador', () => {
+  const now = new Date('2027-01-10T21:47:20Z'); // 16:47:20 en Ecuador
+  assert.deepEqual(firstSlot(now), { date: '2027-01-10', h: 16, m: 53 }); assert.deepEqual(slots('2027-01-10', '16', now).minutes, ['53', '54', '55', '56', '57', '58', '59']);
+  assert.equal(slots('2027-01-10', '17', now).minutes.length, 60); assert.equal(slots('2027-01-10', null, now).hours[0], '16');
+  assert.deepEqual(slots('2027-01-09', null, now), { hours: [], minutes: [] }); assert.equal(slots('2027-01-11', '00', now).hours.length, 24);
+  assert.equal(slots('2027-01-10', null, new Date('2027-01-10T21:56:00Z')).hours[0], '17'); assert.equal(firstSlot(new Date('2027-01-11T04:56:00Z')).date, '2027-01-11');
+  const r = { platform: 'instagram', format: 'imagen', status: 'aprobado', planned_date: '2027-01-10', planned_time: '16:53', copy: 'x', media: [{ path: 'a', type: 'image/jpeg' }] }; const acc = { platform: 'instagram', api_enabled: true, external_id: '1' };
+  assert.deepEqual(checkPiece(r, acc, now).stop, []); assert.deepEqual(checkPiece(r, acc, new Date('2027-01-10T21:50:30Z')).stop, []); // lo que tarde en confirmar
+  assert.match(checkPiece(r, acc, new Date('2027-01-10T21:51:30Z')).stop.join(), /5 minutos/); assert.match(checkPiece(r, acc, new Date('2027-01-10T21:54:00Z')).stop.join(), /ya pasaron/);
 });
 
 test('calendario: una pieza se ve programada según sus cuentas', () => {
@@ -224,4 +225,22 @@ test('calendario: una pieza se ve programada según sus cuentas', () => {
 test('versión nueva: solo avisa si algún archivo en uso cambió', async () => {
   const base = new Map([['a.js', '1'], ['b.js', '2']]); assert.equal(await changed(base, async (u) => base.get(u)), false);
   assert.equal(await changed(base, async (u) => (u === 'b.js' ? '3' : '1')), true); await assert.rejects(changed(base, async () => { throw new Error('sin red'); }));
+});
+
+test('la canción llega a Instagram solo en los reels, con el volumen elegido', async (t) => {
+  const { advance, searchAudio } = await import('../supabase/functions/_shared/publish.ts'); const sent = []; let last = '';
+  t.mock.method(globalThis, 'fetch', async (url, init) => { last = String(url); if (init?.body) sent.push(new URLSearchParams(init.body.toString())); return new Response(JSON.stringify(last.includes('/ig_audio') ? { audio: [{ audio_id: 77, title: 'Sol', display_artist: 'A', duration_in_ms: 61000, download_url: 'https://x/a.mp3', cover_artwork_thumbnail_uri: null }, { title: 'sin id' }] } : { id: '9', status_code: 'IN_PROGRESS' })); });
+  const c = { page: '1', token: 't', graph: 'https://g', upload: 'https://u', url: async () => 'https://x/a', save: async () => {} }; const audio = { id: '77', title: 'Sol', mode: 'fondo' }; const v = [{ path: 'a.mp4', type: 'video/mp4' }];
+  await advance({ id: 'j', platform: 'instagram', format: 'reel', caption: 'Hola', media: v, step: {}, audio }, c); assert.deepEqual(JSON.parse(sent[0].get('audio_configuration')), { audio_id: '77', audio_volume: 25, video_volume: 100 });
+  await advance({ id: 'j', platform: 'instagram', format: 'historia', caption: '', media: v, step: {}, audio }, c); assert.equal(sent[1].has('audio_configuration'), false);
+  await advance({ id: 'j', platform: 'instagram', format: 'reel', caption: '', media: v, step: {} }, c); assert.equal(sent[2].has('audio_configuration'), false);
+  assert.deepEqual(await searchAudio(c, 'sol'), [{ id: '77', title: 'Sol', artist: 'A', ms: 61000, preview: 'https://x/a.mp3', cover: null }]); assert.match(last, /audio_type=music&user_id=1&search_query=sol/);
+});
+
+test('cambiar la canción detiene lo programado; en Facebook no cuenta', () => {
+  const r = { id: 'p', account_id: 'a', platform: 'instagram', format: 'reel', copy: 'x', media: [], planned_date: '2027-01-15', planned_time: '18:00', audio: { id: '7', title: 'Sol', mode: 'principal' } };
+  const j = { id: 'j', plan_id: 'p', account_id: 'a', format: 'reel', caption: 'x', media: [], planned_key: '2027-01-15 18:00', status: 'programado', approved_at: '1', audio: r.audio };
+  assert.ok(liveJob([j], r)); assert.equal(liveJob([j], { ...r, audio: { ...r.audio, id: '8' } }), null); assert.equal(liveJob([j], { ...r, audio: null }), null);
+  assert.deepEqual(changesSince(j, { ...r, audio: null }), [['Música', 'Sol (principal)', '(sin canción)']]);
+  const { audio, ...old } = j; assert.ok(liveJob([old], { ...r, platform: 'facebook' })); assert.ok(liveJob([old], { ...r, audio: undefined })); // sin instalar la música, nada cambia
 });
