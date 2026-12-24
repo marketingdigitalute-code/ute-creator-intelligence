@@ -1,0 +1,140 @@
+// Publicación automática: función completa con respuestas simuladas de Meta (no usa claves ni publica nada).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { bundle } from '../supabase/dashboard/build.mjs';
+import { changesSince, checkPiece, jobOf, liveJob, staleJob } from '../js/core/publish.js';
+
+function fakeDb(T) {
+  const from = (t) => {
+    T[t] ||= []; let op = null; const fs = [];
+    const run = () => { const hit = T[t].filter((r) => fs.every((f) => f(r))); if (op) hit.forEach((r) => Object.assign(r, structuredClone(op))); return { data: hit, error: null }; };
+    const q = { select: () => q, limit: () => q, eq: (c, v) => (fs.push((r) => r[c] === v), q), in: (c, v) => (fs.push((r) => v.includes(r[c])), q), is: (c, v) => (fs.push((r) => (r[c] ?? null) === v), q), lt: (c, v) => (fs.push((r) => r[c] < v), q),
+      contains: (c, v) => (fs.push((r) => JSON.parse(v).every((x) => (r[c] || []).some((y) => y.path === x.path))), q),
+      update: (v) => (op = v, q), upsert: async (v, o) => { for (const x of v) if (!T[t].some((r) => r[o.onConflict] === x[o.onConflict])) T[t].push(x); return { error: null }; },
+      single: async () => ({ data: run().data[0] || null }), maybeSingle: async () => ({ data: run().data[0] || null }), then: (ok, ko) => Promise.resolve(run()).then(ok, ko) };
+    return q;
+  };
+  return { from, rpc: async (fn) => { if (fn !== 'claim_publish_jobs') return { data: false }; const d = T.publish_jobs.filter((j) => ['programado', 'publicando'].includes(j.status)); d.forEach((j) => { j.status = 'publicando'; }); return { data: structuredClone(d), error: null }; },
+    auth: { getUser: async () => ({ data: { user: null } }) }, storage: { from: () => ({ createSignedUrl: async (p) => ({ data: { signedUrl: `https://files/${p}` } }), remove: async (p) => { (T.removed ||= []).push(...p); return { error: null }; } }) } };
+}
+const PAGE = { id: 'P', access_token: 'page-token', tasks: ['CREATE_CONTENT'], instagram_business_account: { id: 'IG' } };
+async function load(T, api, env = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'pb-')); const file = join(dir, 'f.ts');
+  writeFileSync(file, bundle('auto-publish').replace(/^import \{ createClient.*$/m, 'const createClient: any = () => (globalThis as any).__db; type SupabaseClient = any;'));
+  let h; const E = { META_PUBLISH_TOKEN: 'tok', CRON_SECRET: 'cr', ...env }; globalThis.__db = fakeDb(T); globalThis.Deno = { env: { get: (k) => E[k] }, serve: (x) => { h = x; } };
+  const calls = [];
+  globalThis.fetch = async (u, o = {}) => {
+    u = new URL(u); if (u.pathname.endsWith('/me/accounts')) return Response.json({ data: [PAGE] });
+    if (u.host === 'files') return new Response(new Uint8Array(5), { headers: { 'content-length': '5' } });
+    const c = { m: o.method || 'GET', path: u.pathname.replace('/v27.0', ''), p: Object.fromEntries(o.body instanceof URLSearchParams ? o.body : u.searchParams), h: o.headers, host: u.host };
+    calls.push(c); const r = api(c); if (r instanceof Error) throw r; return Response.json(r);
+  };
+  try { await import(pathToFileURL(file).href); } finally { rmSync(dir, { recursive: true }); }
+  const tick = async (secret = 'cr', body = {}) => h(new Request('https://f/', { method: 'POST', headers: { 'x-cron-secret': secret }, body: JSON.stringify(body) }));
+  return { tick, calls, posts: () => calls.filter((c) => c.m === 'POST').map((c) => c.path) };
+}
+const base = (platform, format, media, extra = {}) => ({
+  social_accounts: [{ id: 'a', platform, handle: 'ute', external_id: platform === 'instagram' ? 'IG' : 'P', unit_id: 'u', api_enabled: true }],
+  content_plan: [{ id: 'pl', creator_id: 'c1', title: 'T', topic: 'Eventos', status: 'aprobado', media }],
+  publish_jobs: [{ id: 'j', plan_id: 'pl', account_id: 'a', platform, format, caption: 'Hola\n#ute', media, step: {}, tries: 0, status: 'programado', scheduled_at: new Date().toISOString(), ...extra }] });
+const jpg = (p) => ({ path: p, type: 'image/jpeg' }), mp4 = { path: 'v.mp4', type: 'video/mp4' };
+
+test('el archivo para pegar en Supabase está al día', () => assert.equal(readFileSync(new URL('../supabase/dashboard/auto-publish.ts', import.meta.url), 'utf8'), bundle('auto-publish')));
+
+test('sin el secreto correcto no se ejecuta nada', async () => {
+  const T = base('instagram', 'imagen', [jpg('a.jpg')]); const f = await load(T, () => assert.fail());
+  assert.equal((await f.tick('malo')).status, 401); assert.equal(T.publish_jobs[0].status, 'programado');
+});
+
+test('Instagram: reel espera a que se procese, sale una vez y queda con su creador', async () => {
+  const T = base('instagram', 'reel', [mp4]); let st = 'IN_PROGRESS';
+  const f = await load(T, (c) => (c.path === '/IG/media' ? { id: 'k1' } : c.path === '/k1' ? { status_code: st } : c.path === '/IG/media_publish' ? { id: 'm9' } : { permalink: 'https://ig/p' }));
+  await f.tick(); assert.equal(T.publish_jobs[0].status, 'publicando'); assert.ok(!f.posts().includes('/IG/media_publish'));
+  st = 'FINISHED'; await f.tick(); await f.tick();
+  assert.deepEqual(f.posts(), ['/IG/media', '/IG/media_publish']);
+  assert.deepEqual([f.calls[0].p.media_type, f.calls[0].p.video_url, f.calls[0].p.caption, f.calls[0].p.access_token], ['REELS', 'https://files/v.mp4', 'Hola\n#ute', 'page-token']);
+  const j = T.publish_jobs[0]; assert.deepEqual([j.status, j.external_id, j.permalink], ['publicado', 'm9', 'https://ig/p']);
+  assert.deepEqual([T.posts[0].dedupe_key, T.posts[0].creator_id, T.posts[0].topic, T.content_plan[0].status, T.content_plan[0].post_id], ['instagram|m9', 'c1', 'Eventos', 'publicado', 'ig_m9']);
+});
+
+test('Instagram: carrusel conserva el orden', async () => {
+  const T = base('instagram', 'carrusel', [jpg('1.jpg'), jpg('2.jpg')]); let n = 0;
+  const f = await load(T, (c) => (c.path === '/IG/media' ? { id: `k${++n}` } : c.path === '/IG/media_publish' ? { id: 'm' } : { status_code: 'FINISHED' }));
+  await f.tick(); const mk = f.calls.filter((c) => c.path === '/IG/media');
+  assert.deepEqual(mk.map((c) => c.p.image_url || c.p.children), ['https://files/1.jpg', 'https://files/2.jpg', 'k1,k2']); assert.equal(T.publish_jobs[0].status, 'publicado');
+});
+
+test('Instagram: si se corta al publicar, pregunta antes de repetir', async () => {
+  const T = base('instagram', 'imagen', [jpg('a.jpg')]); let st = 'FINISHED';
+  const f = await load(T, (c) => { if (c.path === '/IG/media') return { id: 'k' }; if (c.path === '/IG/media_publish') { st = 'PUBLISHED'; return new Error('corte'); } return { status_code: st }; });
+  await f.tick(); assert.equal(T.publish_jobs[0].status, 'publicando'); await f.tick();
+  assert.equal(T.publish_jobs[0].status, 'publicado'); assert.equal(f.posts().filter((p) => p === '/IG/media_publish').length, 1);
+});
+
+test('Facebook: si se corta al publicar, no repite y pide revisar', async () => {
+  const T = base('facebook', 'imagen', [jpg('a.jpg')]);
+  const f = await load(T, (c) => (c.path === '/P/photos' ? { id: 'f1' } : new Error('corte')));
+  await f.tick(); await f.tick(); assert.equal(T.publish_jobs[0].status, 'revisar'); assert.deepEqual(f.posts(), ['/P/photos', '/P/feed']);
+  assert.equal(f.calls[0].p.published, 'false'); assert.equal(T.content_plan[0].status, 'aprobado');
+});
+
+test('Facebook: carrusel y rechazo claro de Meta', async () => {
+  let T = base('facebook', 'carrusel', [jpg('1.jpg'), jpg('2.jpg')]); let n = 0;
+  let f = await load(T, (c) => (c.path === '/P/photos' ? { id: `f${++n}` } : c.path === '/P/feed' ? { id: 'P_7' } : { permalink_url: 'https://fb/7' }));
+  await f.tick(); const feed = f.calls.find((c) => c.path === '/P/feed').p;
+  assert.deepEqual([feed.message, feed['attached_media[0]'], feed['attached_media[1]']], ['Hola\n#ute', '{"media_fbid":"f1"}', '{"media_fbid":"f2"}']); assert.equal(T.posts[0].id, 'fb_P_7');
+  T = base('facebook', 'imagen', [jpg('1.jpg')]); f = await load(T, (c) => (c.path === '/P/photos' ? { id: 'f' } : { error: { message: 'Sin permiso', code: 200 } }));
+  await f.tick(); assert.deepEqual([T.publish_jobs[0].status, T.publish_jobs[0].last_error], ['error', 'Sin permiso']);
+});
+
+test('Facebook: reel sube el archivo, publica una vez y espera la confirmación', async () => {
+  const T = base('facebook', 'reel', [mp4]); let done = false;
+  const f = await load(T, (c) => { if (c.host === 'rupload.facebook.com') return { success: true }; if (c.m === 'POST') return c.p.upload_phase === 'start' ? { video_id: 'V' } : { success: true };
+    return c.p.fields === 'status' ? { status: { video_status: 'processing', publishing_phase: { status: done ? 'complete' : 'in_progress' } } } : { permalink_url: '/reel/V' }; });
+  await f.tick(); await f.tick(); assert.equal(T.publish_jobs[0].status, 'publicando'); done = true; await f.tick();
+  assert.deepEqual([T.publish_jobs[0].status, T.publish_jobs[0].permalink], ['publicado', 'https://www.facebook.com/reel/V']);
+  const up = f.calls.find((c) => c.host === 'rupload.facebook.com'); assert.deepEqual([up.h.Authorization, up.h.file_size], ['OAuth page-token', '5']);
+  assert.equal(f.calls.filter((c) => c.p.upload_phase === 'finish').length, 1);
+});
+
+test('límite temporal: reintenta hasta 5 veces y luego lo informa; sin token no publica', async () => {
+  let T = base('instagram', 'imagen', [jpg('a.jpg')]); let f = await load(T, () => ({ error: { message: 'límite', code: 4 } }));
+  for (let i = 0; i < 8; i++) await f.tick(); assert.equal(T.publish_jobs[0].status, 'error'); assert.equal(f.calls.length, 5);
+  T = base('instagram', 'imagen', [jpg('a.jpg')]); f = await load(T, () => assert.fail(), { META_PUBLISH_TOKEN: undefined }); await f.tick(); assert.match(T.publish_jobs[0].last_error, /META_PUBLISH_TOKEN/);
+});
+
+test('revisar conexión informa permisos faltantes y no publica', async () => {
+  const T = { ...base('instagram', 'imagen', [jpg('a.jpg')]) }; const f = await load(T, () => ({ data: [{ permission: 'instagram_basic', status: 'granted' }] }));
+  const r = await (await f.tick('cr', { mode: 'check' })).json(); assert.ok(r.missing.includes('instagram_content_publish')); assert.equal(r.accounts[0].ok, true); assert.deepEqual(f.posts(), []); assert.equal(T.publish_jobs[0].status, 'programado');
+});
+
+test('limpieza: a los 7 días borra solo lo que ninguna otra pieza necesita', async () => {
+  const T = base('instagram', 'imagen', [jpg('a.jpg')], { status: 'publicado', published_at: '2026-01-01' }); T.content_plan[0].status = 'publicado'; T.content_plan.push({ id: 'otra', status: 'aprobado', media: [jpg('a.jpg')] });
+  const f = await load(T, () => assert.fail()); await f.tick(); assert.equal(T.removed, undefined);
+  T.content_plan[1].status = 'publicado'; await f.tick(); assert.deepEqual(T.removed, ['a.jpg']);
+});
+
+test('avisos antes de autorizar y anulación al cambiar la pieza', () => {
+  const acc = { platform: 'instagram', api_enabled: true, external_id: '1' }; const now = new Date('2026-12-23T12:00:00-05:00');
+  const r = { id: 'p', platform: 'instagram', account_id: 'a', status: 'aprobado', format: 'imagen', planned_date: '2026-12-23', planned_time: '12:01', copy: 'x', media: [{ ...jpg('a.jpg'), w: 1080, h: 1350 }] };
+  assert.deepEqual(checkPiece(r, acc, now), { stop: [], warn: [] });
+  assert.equal(checkPiece({ ...r, planned_time: '11:59' }, acc, now).stop.length, 1);
+  assert.equal(checkPiece({ ...r, status: 'idea' }, acc, now).stop.length, 1); assert.equal(checkPiece({ ...r, format: 'reel' }, acc, now).stop.length, 1);
+  assert.equal(checkPiece({ ...r, media: [{ ...jpg('a.jpg'), w: 1080, h: 1920 }] }, acc, now).warn.length, 1);
+  const j = { id: 'j1', plan_id: 'p', status: 'programado', approved_at: '2', caption: 'x', planned_key: '2026-12-23 12:01', format: 'imagen', account_id: 'a', media: [jpg('a.jpg')] };
+  assert.equal(liveJob([{ ...j, id: 'j0', approved_at: '1', status: 'error' }, j], r).id, 'j1'); assert.equal(liveJob([j], { ...r, copy: 'y' }), null); assert.equal(jobOf([j], 'p').id, 'j1');
+});
+
+test('pieza programada que cambia: se reconoce y se explica qué cambió', () => {
+  const j = { id: 'j', plan_id: 'p', status: 'programado', approved_at: '1', caption: 'x', planned_key: '2027-01-10 18:00', format: 'imagen', account_id: 'a', media: [jpg('a.jpg')] };
+  const r = { id: 'p', planned_date: '2027-01-10', planned_time: '18:00', copy: 'x', format: 'imagen', account_id: 'a', media: [jpg('a.jpg')] };
+  assert.equal(staleJob([j], r), null); assert.deepEqual(changesSince(j, r), []);
+  const moved = { ...r, planned_date: '2027-01-12', copy: 'y' };
+  assert.equal(staleJob([j], moved), j); assert.deepEqual(changesSince(j, moved), [['Fecha y hora', '2027-01-10 18:00', '2027-01-12 18:00'], ['Texto', 'x', 'y']]);
+  assert.ok(staleJob([{ ...j, status: 'cancelado', last_error: 'La pieza cambió después de autorizarla' }], r), 'también si se deshizo el cambio: la base ya la detuvo');
+  assert.equal(staleJob([{ ...j, status: 'cancelado', last_error: 'Cancelada por el administrador' }], moved), null);
+});
