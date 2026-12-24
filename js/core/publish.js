@@ -57,7 +57,7 @@ export const NEEDS = {
 /** Lista de lo que ya tiene y lo que le falta a una pieza para salir: [[qué, listo, detalle]]. */
 export function needList(r, acc, now = new Date()) {
   const { stop } = checkPiece({ ...r, status: 'aprobado' }, acc, now); const of = (re) => stop.filter((t) => re.test(t)).join(' '); const auto = isAuto(acc?.platform || r.platform);
-  const file = of(/arte o el video|archivos|solo archivo|una imagen|necesita un video|solo admite/), text = of(/copy|hashtags|menciones/), when = of(/hora/), type = of(/tipo de contenido|historias de Facebook/), conn = of(/conectada/);
+  const file = of(/arte o el video|archivos|solo archivo|una imagen|necesita un video|solo admite|60 segundos/), text = of(/copy|hashtags|menciones/), when = of(/hora/), type = of(/tipo de contenido/), conn = of(/conectada/);
   const has = !!(r.media || []).length;
   return [
     ['Cuenta', !!acc && !conn, !acc ? 'Elija la cuenta.' : conn], ...(type ? [['Tipo de contenido', false, type]] : []),
@@ -73,7 +73,7 @@ export function checkPiece(r, acc, now = new Date()) {
   if (!isAuto(p)) return { stop: ['Esta red no se publica sola.'], warn };
   if (!acc?.api_enabled || !acc.external_id) stop.push('La cuenta no está conectada por API.');
   if (r.status !== 'aprobado') stop.push('Falta marcar la pieza como aprobada.');
-  if (!['imagen', 'carrusel', 'reel', 'video', 'historia'].includes(r.format) || (r.format === 'historia' && !ig)) stop.push(r.format === 'historia' ? 'Las historias de Facebook se publican a mano.' : 'Este tipo de contenido no se publica solo.');
+  if (!['imagen', 'carrusel', 'reel', 'video', 'historia'].includes(r.format)) stop.push('Este tipo de contenido no se publica solo.');
   else if (!media.length) stop.push('Falta subir el arte o el video.');
   else if (r.format === 'carrusel') { if (media.length < 2 || media.length > 10) stop.push('Un carrusel lleva de 2 a 10 archivos.'); if (!ig && vids.length) stop.push('En Facebook el carrusel solo admite imágenes.'); }
   else if (media.length > 1) stop.push('Este formato lleva un solo archivo.');
@@ -93,9 +93,9 @@ export function checkPiece(r, acc, now = new Date()) {
     if (ig && !isVid(m) && r.format !== 'historia' && ratio && (ratio < 0.795 || ratio > 1.92)) warn.push('Instagram puede rechazar la imagen: use proporción entre 4:5 y 1.91:1.');
     if (isVid(m) && !ig && m.w && (Math.min(m.w, m.h) < 540 || Math.max(m.w, m.h) < 960)) warn.push('Facebook pide un video de al menos 540 × 960 píxeles y puede rechazar este.');
     if ((['reel', 'video'].includes(r.format) || r.format === 'historia') && ratio && ratio > 0.7) warn.push('El archivo no es vertical (9:16): puede salir con franjas o recortado.');
-    if (isVid(m) && ig && m.dur > 900) warn.push('Instagram admite reels de hasta 15 minutos.');
-    if (isVid(m) && !ig && m.dur > 90) warn.push('Facebook recomienda reels de hasta 90 segundos y puede rechazar este video.');
-    if (isVid(m) && r.format === 'historia' && m.dur > 60) warn.push('Una historia de video dura hasta 60 segundos.');
+    if (isVid(m) && ig && r.format !== 'historia' && m.dur > 900) warn.push('Instagram admite reels de hasta 15 minutos.');
+    if (isVid(m) && !ig && r.format !== 'historia' && m.dur > 90) warn.push('Facebook recomienda reels de hasta 90 segundos y puede rechazar este video.');
+    if (isVid(m) && r.format === 'historia' && m.dur > 60) stop.push('Una historia de video dura hasta 60 segundos. Recórtelo.');
     if (isVid(m) && m.dur && m.dur < 3) warn.push('El video dura menos de 3 segundos y la red puede rechazarlo.');
   }
   return { stop, warn: [...new Set(warn)] };

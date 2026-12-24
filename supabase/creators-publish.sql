@@ -49,7 +49,7 @@ begin
   select * into a from social_accounts where id = c.account_id;
   if not found or a.platform::text not in ('instagram','facebook') then raise exception 'Solo Instagram y Facebook se publican solos.'; end if;
   if not a.api_enabled or a.external_id is null then raise exception 'La cuenta % no está conectada por API.', a.handle; end if;
-  if c.format is null or c.format not in ('imagen','carrusel','reel','video','historia') or (c.format = 'historia' and a.platform::text = 'facebook') then
+  if c.format is null or c.format not in ('imagen','carrusel','reel','video','historia') then
     raise exception 'Este tipo de contenido no se puede publicar solo en esta red.'; end if;
   n := jsonb_array_length(c.media);
   select count(*) into vids from jsonb_array_elements(c.media) m where m->>'type' like 'video/%';
