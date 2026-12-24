@@ -7,6 +7,7 @@ import { CONFIG } from '../config.js';
 import { FACULTIES } from '../core/directory.js';
 import { addDays, ymd } from '../core/metrics.js';
 import { unitName, creatorName, bindTabs } from './shared.js';
+import { bindPublishCard, publishCard } from './publish.js';
 
 export const settings = {
   render(ctx) {
@@ -40,6 +41,7 @@ export const settings = {
           return `<div class="card"><h3>${name}</h3><p class="small muted">${what}</p><p class="small">Estado: <b>${store.mode !== 'supabase' ? 'No disponible en modo local' : last ? `Última sincronización ${fmtDate(last.started_at.slice(0, 10))} · ${esc(last.status)}` : 'Sin sincronizaciones registradas'}</b></p>
             <button class="btn sm" data-sync="${fn}" ${store.mode === 'supabase' && admin ? '' : 'disabled'}>Sincronizar ahora</button></div>`;
         }).join('')}</div>
+        ${publishCard()}
         ${runs.length ? `<div class="card" style="margin-top:14px"><h3>Últimas ejecuciones</h3>${table([{ key: 'p', label: 'Conector', get: (r) => r.provider }, { key: 's', label: 'Inicio', get: (r) => r.started_at?.replace('T', ' ').slice(0, 16) }, { key: 'e', label: 'Estado', get: (r) => r.status }, { key: 'd', label: 'Detalle', get: (r) => JSON.stringify(r.detail || {}).slice(0, 140) }], runs)}</div>` : ''}
         ${note('La guía paso a paso para crear las apps de desarrollador, pedir permisos y cargar los tokens está en docs/INTEGRACIONES.md.')}`;
     }
@@ -69,6 +71,7 @@ export const settings = {
     el.querySelector('#delDemo')?.addEventListener('click', safe(async () => { if (await confirmBox('Eliminar datos DEMO', 'Se eliminarán todas las filas marcadas como DEMO. Los datos importados o de API no se tocan.', 'Eliminar DEMO', true)) { await store.clearDemo(); toast('Datos DEMO eliminados.', 'ok'); } }));
     el.querySelector('#addDemo')?.addEventListener('click', safe(async () => { const d = buildDemo(); for (const [c, rows] of Object.entries(d)) if (rows.length) await store.insert(c, rows); toast('Datos DEMO cargados.', 'ok'); }));
     el.querySelector('#saveLu')?.addEventListener('click', safe(async () => { await store.setLocalUser({ name: el.querySelector('#lun').value.trim() || 'Usuario local', role: el.querySelector('#lur').value }); toast('Usuario actualizado.', 'ok'); }));
+    bindPublishCard(el, ctx);
     el.querySelectorAll('[data-sync]').forEach((b) => b.addEventListener('click', async () => {
       b.disabled = true; b.textContent = 'Sincronizando…';
       try { const { data, error } = await store.supabase.functions.invoke(b.dataset.sync, { body: { mode: 'manual' } }); if (error) throw error; toast(`Sincronización terminada: ${JSON.stringify(data).slice(0, 120)}`, 'ok'); await store.load(); ctx.rerender(); }

@@ -106,6 +106,48 @@ Qué agrega: alcance, favoritos, tiempo de visualización, finalización, seguid
 
 El conector solo **lee** métricas; ARTI planifica, no publica. La API de publicación de TikTok (Content Posting API) deja en privado todo lo que sube una app sin auditar, y sus normas ponen como ejemplo no permitido una herramienta para subir contenido a cuentas propias o del equipo (https://developers.tiktok.com/doc/content-sharing-guidelines, revisado el 23 dic 2026).
 
+## Publicación automática en Instagram y Facebook
+
+Publica a su hora las piezas de Planificación que un administrador autorizó. TikTok todavía se programa a mano (ver "TikTok" al final de esta sección).
+
+> Estado (23 dic 2026): probado con respuestas simuladas de Meta y las reglas en una base de prueba. **Aún no se ha publicado nada real.** Los pasos salen de la documentación de Meta: [Instagram](https://developers.facebook.com/docs/instagram-platform/content-publishing/), [Reels de Facebook](https://developers.facebook.com/docs/video-api/guides/reels-publishing), [fotos de Facebook](https://developers.facebook.com/docs/graph-api/reference/page/photos/).
+
+Cómo protege las cuentas:
+- Solo un **administrador** autoriza, y solo piezas en estado "Aprobado". Un analista o un creador no puede, aunque manipule la app.
+- Se autoriza una copia exacta. Si cambian el texto, el archivo, la cuenta, el formato o la hora, se detiene. Si el cambio lo hace un administrador, ARTI le pregunta en el momento si quiere actualizarla, con el antes y el ahora; si lo hace un creador, el administrador ve el aviso en Planificación.
+- ARTI guarda la cola: hasta la hora de salida la pieza no existe en Meta Business Suite, así que nadie puede cambiarla allí. Lo programado directamente en Business Suite no se ve en ARTI.
+- Si la red no confirma si algo salió, no se repite: queda en "Revisar en la red" para que una persona lo mire.
+- Si el sistema estuvo caído y pasaron más de 30 minutos de la hora, no se publica tarde: se avisa.
+- Cada pieza nace sin automatizar. **Detener todo** en Configuración frena lo que aún no empezó a salir.
+
+Instalación (una vez):
+1. **Base de datos**: ejecute `supabase/auto-publish.sql` en SQL Editor.
+2. **Función**: cree la función `auto-publish` con `supabase/dashboard/auto-publish.ts` y desactive "Verify JWT" (hace su propio control). Con la CLI: `supabase functions deploy auto-publish --no-verify-jwt`.
+3. **Token**: la app de ARTI es "UTE Creator Intelligence" (ID 1143645718577634) y no está en el portafolio de la UTE, por eso no aparece en "Usuarios del sistema". Genere el token en el Explorador de Graph con esa app y extiéndalo en el Depurador (dura unos 60 días). Permisos: `instagram_basic`, `instagram_content_publish`, `pages_show_list`, `pages_read_engagement`, `pages_manage_posts` y `business_management`. Guárdelo como secreto `META_PUBLISH_TOKEN`. El de métricas (`META_ACCESS_TOKEN`) no se toca. Para Instagram, Meta también menciona `ads_management` y `ads_read` cuando el acceso a la página viene del Business Manager; agréguelos solo si la prueba los pide, porque dan acceso a la pauta.
+4. **Revisar conexión** en Configuración > Integraciones API: muestra permisos y cuentas sin publicar.
+5. Automatizar una sola pieza de prueba y comprobarla en la red antes de usarlo con las demás.
+
+(probable) Como la app solo maneja cuentas propias, basta el acceso estándar y no hace falta la revisión de Meta. Lo confirma la primera publicación.
+
+En la pieza, "Lo que se publica" reúne red, cuenta, tipo, archivo, copy, día y hora, y dice qué falta según lo que pide Meta ([Instagram](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media), [Reels de Facebook](https://developers.facebook.com/documentation/video-api/guides/reels-publishing), revisado el 24 dic 2026). Título, pilar, idea, guion y objetivo son apoyo interno y nunca se envían. El interruptor **Automatizado**, al final de la pieza y solo para administradores, muestra cuentas, copy, arte y hora; al aceptar guarda, aprueba, enciende y programa. Al apagarlo se cancela. Si todo estaba detenido y quedaban piezas en cola, el resumen avisa que también se reanudan. No se pueden elegir días ni horas pasados.
+
+Qué admite: post, carrusel (2 a 10) y reel en ambas redes; historias solo en Instagram. Las imágenes se convierten a JPG. Los videos deben ser MP4 o MOV y, en el plan gratuito de Supabase, de hasta 50 MB. Los archivos se borran de ARTI 7 días después de publicarse, salvo que otra pieza los use; la publicación sigue en la red. No admite música de la biblioteca de Instagram, etiquetas de producto ni colaboradores.
+
+### Elegir la red y repetir en las demás
+
+- Al crear una pieza se toca Instagram, Facebook o TikTok y la lista muestra solo esas cuentas.
+- Al guardarla o aprobarla en una sola red, ARTI pregunta si también sale en las otras. Propone la cuenta que ya se usó junto a esa o la única de su facultad; si no está claro, la elige la persona. Conviene asignar facultad a las cuentas de TikTok en Configuración.
+- Al aprobar con Guardar, muestra el mismo resumen y dice qué le falta a cada red. Lo aprobado sin programar queda en Planificación > Publicación.
+
+### TikTok
+
+Hoy: ARTI entrega el video, el copy y la hora para TikTok Studio, y la persona marca "Ya la programé". Si la pieza cambia después, avisa que hay que actualizarla; TikTok no deja editar un video programado, hay que borrarlo y subirlo de nuevo.
+
+Vías para automatizarlo (revisado el 24 dic 2026):
+- **API for Business, Accounts API** ([publicar en una cuenta propia](https://business-api.tiktok.com/portal/docs/publish-a-public-video-post-to-an-owned-account/v1.3)): la adecuada para cuentas institucionales. Según guías de terceros exige registro como empresa con correo y web del mismo dominio, un formulario de acceso (desde marzo de 2026) y la revisión de la app. (probable: falta confirmar los requisitos en el portal, que no se pudo leer completo.)
+- **Content Posting API, Direct Post**: descartada. Sus [normas](https://developers.tiktok.com/docs/en/content-sharing-guidelines) ponen como uso no aceptado una herramienta para subir contenido a las cuentas que administra el propio equipo, y sin auditoría todo sale privado.
+- **Content Posting API, bandeja de entrada** ([video.upload](https://developers.tiktok.com/docs/en/content-posting-api-reference-upload-video)): deja el video en el teléfono de quien maneja la cuenta, que debe terminarlo a mano; hasta 5 pendientes por día. Ahorra poco frente a TikTok Studio.
+
 ## Cuentas personales de creadores
 
 Las APIs anteriores solo leen cuentas que UTE administra. Para medir las cuentas personales de los creadores hay dos caminos: (a) que cada creador comparta mensualmente sus reportes y se importen con la plantilla, o (b) que cada creador autorice la app (requiere un flujo de autorización por creador, no incluido en esta versión).
