@@ -25,6 +25,7 @@ function fakeDb(T) {
   return { from, rpc: async () => ({ data: false }), auth: { getUser: async () => ({ data: { user: null } }) }, storage: { from: () => ({ upload: async () => ({ error: null }), getPublicUrl: (p) => ({ data: { publicUrl: `https://x/storage/v1/object/public/thumbs/${p}` } }) }) } };
 }
 const ENV = { TIKTOK_APP_ID: 'app', TIKTOK_APP_SECRET: 'sec', TIKTOK_REDIRECT_URI: 'https://r/', TIKTOK_STATE: 'st', CRON_SECRET: 'cr' };
+const DEV = { TIKTOK_CLIENT_KEY: 'ck', TIKTOK_CLIENT_SECRET: 'cs' };
 async function load(fn, T, api) {
   const dir = mkdtempSync(join(tmpdir(), 'tt-')); const file = join(dir, `${fn}.ts`);
   writeFileSync(file, bundle(fn).replace(/^import \{ createClient.*$/m, 'const createClient: any = () => (globalThis as any).__db; type SupabaseClient = any;'));
@@ -88,4 +89,35 @@ test('si una cuenta falla, las demás se sincronizan y el error queda registrado
   const h = await load('tiktok-sync', T, () => ({ code: 0, data: {} }));
   const log = await (await h(cron())).json();
   assert.equal(log.accounts, 1); assert.match(log.errors[0], /sinpermiso.*autorizó/); assert.equal(T.sync_runs[0].status, 'parcial');
+});
+
+test('vía Sandbox: el enlace lleva a TikTok, conecta la cuenta y trae sus publicaciones; luego pasa a la vía completa sin duplicar', async () => {
+  Object.assign(ENV, DEV); try {
+    const T = { social_accounts: [{ id: 'a1', platform: 'tiktok', handle: '@ute_oficial', external_id: null, api_enabled: false }] };
+    const api = (u, o) => {
+      if (u.pathname === '/v2/oauth/token/') { const b = new URLSearchParams(o.body); assert.equal(b.get('client_secret'), 'cs'); return b.get('grant_type') === 'refresh_token' ? { access_token: 'd2', refresh_token: 'dr2', expires_in: 86400 } : { access_token: 'd1', refresh_token: 'dr1', expires_in: 86400, refresh_expires_in: 31536000, open_id: 'do1', scope: 'user.info.basic,user.info.stats,video.list' }; }
+      if (u.pathname.endsWith('/tt_user/oauth2/token/')) return { code: 0, data: { access_token: 'b1', refresh_token: 'br', expires_in: 86400, open_id: 'bo1' } };
+      if (u.pathname.endsWith('/business/get/')) return { code: 0, data: { username: 'ute_oficial' } };
+      if (u.pathname.endsWith('/business/video/list/')) return { code: 0, data: { videos: [{ item_id: '901', create_time: ts(1), video_views: 80, reach: 60 }] } };
+      if (u.pathname.endsWith('.jpg')) return new Response(new Uint8Array(3), { headers: { 'content-type': 'image/jpeg' } });
+      assert.match(o.headers.Authorization, /^Bearer d[12]$/);
+      if (u.pathname === '/v2/user/info/') return u.searchParams.get('fields').includes('username') ? { data: {}, error: { code: 'scope_not_authorized', message: 'x' } } : { data: { user: { follower_count: 500 } }, error: { code: 'ok' } };
+      const b = JSON.parse(o.body); if (b.max_count === 1 || !b.cursor) return { data: { has_more: true, cursor: 77, videos: [{ id: '901', create_time: ts(1), video_description: 'Hola', share_url: 'https://www.tiktok.com/@ute_oficial/video/901?x=1', cover_image_url: 'https://i/a.jpg', view_count: 70, like_count: 0, comment_count: 2, share_count: 1 }] }, error: { code: 'ok' } };
+      assert.equal(b.cursor, 77); return { data: { has_more: false, videos: [{ id: '900', create_time: ts(4), title: 'Fotos', share_url: 'https://www.tiktok.com/@ute_oficial/photo/900', view_count: 5 }] }, error: { code: 'ok' } };
+    };
+    const auth = await load('tiktok-auth', T, api);
+    assert.equal((await auth(new Request('https://f/?conectar=otro'))).status, 400);
+    const go = await auth(new Request('https://f/?conectar=st')); const loc = new URL(go.headers.get('Location'));
+    assert.equal(go.status, 302); assert.equal(loc.host, 'www.tiktok.com'); assert.equal(loc.searchParams.get('redirect_uri'), 'https://r/'); assert.ok(!loc.href.includes('cs'), 'no viaja el secreto');
+    assert.match(await (await auth(new Request('https://f/?error=access_denied&state=st'))).text(), /Target users/);
+    const ok = await auth(new Request('https://f/?code=x&scopes=y&state=st')); assert.match(await ok.text(), /@ute_oficial quedó conectada/);
+    assert.equal(T.social_accounts.length, 1); assert.equal(T.social_accounts[0].external_id, 'do1');
+    T.integration_credentials[0].expires_at = '2020-01-01';
+    const sync = await load('tiktok-sync', T, api); const log = await (await sync(cron())).json();
+    assert.deepEqual(log.errors, []); assert.equal(log.posts, 2); assert.equal(T.integration_credentials[0].refresh_token, 'dr2');
+    const m = T.post_metrics.find((x) => x.post_id === 'tt_901'); assert.deepEqual([m.views, m.likes, m.comments, m.shares, m.reach, m.saves], [70, 0, 2, 1, null, null]);
+    assert.equal(T.posts.find((p) => p.id === 'tt_900').format, 'carrusel'); assert.deepEqual(T.account_snapshots.map((x) => [x.followers, x.gained]), [[500, null]]);
+    await (await load('tiktok-auth', T, api))(new Request('https://f/?auth_code=z&state=st')); assert.equal(T.social_accounts[0].external_id, 'bo1');
+    await (await load('tiktok-sync', T, api))(cron()); assert.equal(T.posts.length, 2); assert.equal(T.post_metrics.find((x) => x.post_id === 'tt_901').reach, 60);
+  } finally { for (const k in DEV) delete ENV[k]; }
 });

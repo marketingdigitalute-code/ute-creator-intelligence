@@ -225,14 +225,11 @@ export const planView = {
     el.querySelector('#plPresent')?.addEventListener('click', () => present(ctx));
     el.querySelector('#plDoc')?.addEventListener('click', () => approvalDoc(ctx, monthRows()));
     if (L.plOpen) { const r = (s.content_plan || []).find((x) => x.id === L.plOpen); L.plOpen = null; if (r) setTimeout(() => openEditor(ctx, r)); }
-    if (L.plTab === 'cal') enableDrag(el, async (id, date, beforeId) => {
-      const all = s.content_plan || []; const r = all.find((x) => x.id === id); if (!r) return;
-      if (date !== r.planned_date && date < today()) { toast('Ese día ya pasó. Muévala a hoy o a una fecha futura.'); return; }
-      const sameDay = r.planned_date === date;
-      const patches = placeInDay(all, planned(ctx).filter((x) => x.planned_date === date), id, date, beforeId); if (!patches.length) return;
-      if (sameDay && !store.planHas('sort_order')) { toast('Para guardar el orden dentro del día falta activar un cambio en la base de datos (plan-multicuenta.sql).'); return; }
-      try { await store.movePlans(patches); if (!sameDay) toast(`Movida al ${dshort(date)}`); } catch (err) { toast('No se pudo mover: ' + err.message); }
-      ctx.rerender();
+    if (L.plTab === 'cal') enableDrag(el, {
+      onMonth: shift,
+      months: () => { const m = Number(L.plMonth.slice(5, 7)) - 1; return [MONTHS[(m + 11) % 12], MONTHS[(m + 1) % 12]]; },
+      label: (date, pos) => [`${WEEKDAYS[weekdayOf(date)]} ${dshort(date)}`, pos, date < today() ? 'ya pasó' : ''].filter(Boolean).join(' · '),
+      onDrop: (id, date, beforeId) => movePiece(ctx, id, date, beforeId),
     });
     el.addEventListener('click', async (e) => {
       const tb = e.target.closest('[data-pltab]'); if (tb) { L.plTab = tb.dataset.pltab; ctx.rerender(); return; }
@@ -279,6 +276,27 @@ export const planView = {
     });
   },
 };
+
+/** Mueve una pieza en el calendario. Se ve de inmediato, se guarda por detrás y se puede deshacer. */
+async function movePiece(ctx, id, date, beforeId) {
+  const L = ctx.local, all = ctx.state.content_plan || []; const r = all.find((x) => x.id === id); if (!r) return;
+  if (date !== r.planned_date && date < today()) { toast('Ese día ya pasó. Muévala a hoy o a una fecha futura.'); return; }
+  const sameDay = r.planned_date === date;
+  const patches = placeInDay(all, planned(ctx).filter((x) => x.planned_date === date), id, date, beforeId); if (!patches.length) return;
+  if (sameDay && !store.planHas('sort_order')) { toast('Para guardar el orden dentro del día falta activar un cambio en la base de datos (plan-multicuenta.sql).'); return; }
+  const locked = !sameDay && !isStaffUser() && siblings(all, r).some((x) => ['aprobado', 'publicado'].includes(x.status));
+  if (locked && !(await confirmBox('Mover una pieza aprobada', `<b>${esc(r.title)}</b> ya está aprobada. Si la pasa al ${dshort(date)}, marketing tendrá que revisarla otra vez.`, 'Mover y enviar a revisión'))) return;
+  const undo = patches.map((p) => { const o = all.find((x) => x.id === p.id); return { id: p.id, ...('planned_date' in p ? { planned_date: o.planned_date } : {}), ...('sort_order' in p ? { sort_order: o.sort_order ?? null } : {}) }; });
+  const save = async (ps, d) => {
+    const saving = store.movePlans(ps); if (!d.startsWith(L.plMonth)) L.plMonth = d.slice(0, 7); ctx.rerender();
+    try { await saving; return true; } catch (err) { ctx.rerender(); document.querySelector('.toast.pl-undo')?.remove(); toast(`No se pudo guardar el cambio: ${err.message}. La pieza volvió a su lugar.`, 'err'); return false; }
+  };
+  const saved = save(patches, date);
+  document.querySelector('.toast.pl-undo')?.remove(); toast(sameDay ? 'Orden actualizado' : locked ? `Movida al ${dshort(date)} y enviada a revisión` : `Movida al ${dshort(date)}`, 'pl-undo');
+  if (locked) return; // deshacer no devolvería la aprobación
+  const t = document.querySelector('.toast.pl-undo'); const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Deshacer'; t.append(b);
+  b.onclick = async () => { t.remove(); if (await saved && await save(undo, r.planned_date)) toast('Listo, quedó como estaba'); };
+}
 
 /** Guía paso a paso (visible, se puede ocultar). Marca lo hecho y resalta el siguiente paso. */
 const guideOff = () => { try { return localStorage.getItem('uteci:plGuide') === 'off'; } catch { return false; } };
@@ -370,11 +388,11 @@ function calendarTab(ctx, rows, accs) {
   for (let i = 0; i < first; i++) cells.push('<div class="cal-cell off"></div>');
   for (let d = 1; d <= last; d++) {
     const key = `${ym}-${pad(d)}`; const xs = byDay.get(key) || [];
-    cells.push(`<div class="cal-cell pl-cell ${key === today() ? 'ref' : ''} ${key < today() ? 'past' : ''}" data-newday="${key}"><div class="cal-d"><b>${d}</b><button class="pl-add" data-newday="${key}" title="Planificar en este día" aria-label="Planificar el ${d}">+</button></div>${collapse(xs).map((r) => card(r, s, comp)).join('')}</div>`);
+    cells.push(`<div class="cal-cell pl-cell ${key === today() ? 'ref' : ''} ${key < today() ? 'past' : ''}" data-newday="${key}"><div class="cal-d"><b data-wd="${WEEKDAYS[weekdayOf(key)]}">${d}</b><button class="pl-add" data-newday="${key}" title="Planificar en este día" aria-label="Planificar el ${d}">+</button></div>${collapse(xs).map((r) => card(r, s, comp)).join('')}</div>`);
   }
   const sugAccs = (L.plAcc ? accs.filter((a) => a.id === L.plAcc) : accs.filter((a) => !L.plUnit || a.unit_id === L.plUnit)).slice(0, 6);
   const sug = sugAccs.map((a) => ({ a, b: bestHours(ctx, a.id) })).filter((x) => x.b.hours.length);
-  return `${fmtLegend(collapse(rows))}<p class="small muted keep pl-draghint">Arrastre una pieza para cambiarla de día o ponerla encima de otra. En el celular, manténgala presionada y muévala.</p><div class="cal pl-cal">${WEEKDAYS.map((w) => `<div class="cal-h">${w}</div>`).join('')}${cells.join('')}</div>
+  return `${fmtLegend(collapse(rows))}<p class="small muted keep pl-draghint"><span class="dh-m">Arrastre una pieza a otro día o entre dos piezas para ordenarlas. Para otro mes, llévela al nombre del mes que aparece arriba. Con teclado: Alt + flechas.</span><span class="dh-t">Mantenga presionada una pieza y muévala a otro día o entre dos piezas.</span></p><div class="cal pl-cal">${WEEKDAYS.map((w) => `<div class="cal-h">${w}</div>`).join('')}${cells.join('')}</div>
     <p class="small muted pl-legend">Marcas en piezas vencidas: ${['cumplido', 'atrasado', 'no_cumplido'].map((k) => `<span><i class="pl-c" style="--cc:${COMP[k][1]}">${COMP[k][2]}</i> ${COMP[k][0]}</span>`).join(' ')}</p>
     <div class="card dcard" style="margin-top:14px"><h3>Horarios sugeridos por cuenta</h3>
       ${sug.length ? `<div class="pl-sug">${sug.map(({ a, b }) => `<div><div><span class="dot" style="background:${PLAT_COLOR[a.platform]}"></span> <b>${esc(a.handle)}</b> <span class="small muted">${PLATFORMS[a.platform]}</span></div>

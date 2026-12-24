@@ -1495,11 +1495,33 @@ body.presenting .overlay { z-index: 10001; }
 
 /* Calendario: arrastrar piezas y multicuenta */
 .pl-cell .pl-card { cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-.pl-card.is-drag { opacity: .35; }
-.pl-ghost { position: fixed; left: 0; top: 0; margin: 0; z-index: 999; pointer-events: none; box-shadow: 0 10px 26px rgba(0,0,0,.25); }
-.pl-dragging, .pl-dragging * { cursor: grabbing !important; }
+.pl-cell .pl-card { position: relative; padding-left: 13px; border-left-width: 1px; transition: box-shadow .12s; }
+.pl-cell .pl-card::before, .pl-ghost .pl-card::before { content: ''; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 10px; border-radius: 6px 0 0 6px; background: radial-gradient(circle, rgba(255,255,255,.85) 1px, transparent 1.4px) center / 4px 5px, var(--pc); }
+.pl-cell .pl-card:hover { box-shadow: 0 3px 10px -2px rgba(0,0,0,.22); }
+.pl-card.is-drag { opacity: .4; border-style: dashed; } :is(.pl-card, .pl-wrap).is-home { display: none; }
+.pl-card :is(.pl-s, .pl-c) { justify-self: end; }
+.pl-card.is-landing { visibility: hidden; }
+.pl-card.is-landed { box-shadow: 0 0 0 2px var(--ute-blue); }
+.pl-ghost { position: fixed; left: 0; top: 0; z-index: 999; pointer-events: none; }
+.pl-ghost .pl-card { position: relative; margin: 0; padding-left: 13px; border-left-width: 1px; box-shadow: 0 12px 28px rgba(0,0,0,.28); }
+.pl-ghost-tag { position: absolute; left: 0; bottom: calc(100% + 6px); white-space: nowrap; padding: 5px 10px; border-radius: 99px; background: var(--ute-blue); color: #fff; font-size: 12px; font-weight: 700; box-shadow: 0 4px 12px rgba(0,0,0,.2); }
+.pl-ghost.tag-l .pl-ghost-tag { left: auto; right: 0; } .pl-ghost-tag.is-out { background: #5b5b5b; }
+.pl-dragging, .pl-dragging * { cursor: grabbing !important; } .pl-dragging { user-select: none; -webkit-user-select: none; }
 .pl-cell.is-over { background: #EEF2FA !important; box-shadow: inset 0 0 0 2px var(--ute-blue); }
-.pl-dropline { height: 3px; margin-top: 4px; border-radius: 99px; background: var(--ute-blue); pointer-events: none; }
+.pl-slot { flex: none; margin-top: 4px; border: 2px dashed var(--ute-blue); border-radius: 6px; background: rgba(15,68,149,.08); pointer-events: none; }
+.pl-dock { position: fixed; inset: 0 0 auto 0; z-index: 90; height: 60px; padding: 8px 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #fff; border-bottom: 1px solid var(--line); box-shadow: 0 6px 20px rgba(0,0,0,.1); font-size: 13px; color: var(--ink2); text-align: center; }
+.pl-dock button { height: 44px; min-width: 120px; padding: 0 16px; border: 2px dashed var(--ute-blue); border-radius: 12px; background: #fff; color: var(--ute-blue); font: inherit; font-weight: 700; text-transform: capitalize; }
+.pl-dock button.on { border-style: solid; color: #fff; background: var(--ute-blue); }
+.toast.pl-undo { display: flex; align-items: center; gap: 14px; }
+.toast.pl-undo button { border: 0; background: transparent; color: #FFB48F; font: inherit; font-weight: 700; padding: 4px 2px; cursor: pointer; text-decoration: underline; }
+.dh-t { display: none; } @media (hover: none) { .dh-m { display: none; } .dh-t { display: inline; } }
+/* En el celular el mes se lee como lista de días: las piezas se ven completas y se arrastran hacia arriba o abajo. */
+@media (max-width: 760px) {
+  .pl-cal { grid-template-columns: minmax(0, 1fr); } .pl-cal .cal-h, .pl-cal .cal-cell.off { display: none; }
+  .pl-cal .pl-cell { min-height: 52px; padding: 8px; } .pl-cal .cal-d b::before { content: attr(data-wd) ' '; font-weight: 500; color: var(--ink2); }
+  .pl-cal .pl-card, .pl-ghost .pl-card { font-size: 14px; padding-top: 9px; padding-bottom: 9px; } .pl-cal .pl-add { width: 36px; height: 36px; opacity: .7; }
+  .pl-dock button { min-width: 0; padding: 0 10px; }
+}
 .pl-draghint { margin: 0 0 8px; }
 .pl-m { grid-column: 1 / -1; font-size: 10px; font-weight: 700; color: var(--ute-blue); white-space: nowrap; }
 .ml-box { border: 0; margin: 0; padding: 0; min-width: 0; max-height: 190px; overflow-y: auto; }

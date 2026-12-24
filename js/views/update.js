@@ -28,10 +28,10 @@ const AUTO = [
     ['a_m7', 'Pegar los IDs y activar "Sincronizar por API"', 'Configuración › Cuentas › Editar cada cuenta. <a href="#configuracion">Ir a Configuración</a>'],
   ]],
   ['TikTok', [
-    ['a_t1', 'Cuenta de TikTok como Business Account', 'En la app de TikTok › Configuración › Cuenta › cambiar a cuenta de empresa.'],
-    ['a_t2', 'Crear la app de desarrollador y pedir el permiso "TikTok Accounts"', `${ext('https://business-api.tiktok.com/portal', 'TikTok API for Business')} TikTok revisa la app (suele tardar días).`],
-    ['a_t3', 'Guardar las credenciales en Supabase desde su terminal', code('supabase secrets set TIKTOK_APP_ID=<id> TIKTOK_APP_SECRET=<secret>\nsupabase secrets set TIKTOK_REDIRECT_URI=https://<PROJECT_REF>.supabase.co/functions/v1/tiktok-auth\nsupabase secrets set TIKTOK_STATE=<cadena aleatoria>\nsupabase functions deploy tiktok-sync\nsupabase functions deploy tiktok-auth --no-verify-jwt')],
-    ['a_t4', 'Autorizar cada cuenta de TikTok (una vez)', 'Abrir el enlace de autorización del portal con <code>&state=&lt;TIKTOK_STATE&gt;</code>. Copie el <code>open_id</code> y péguelo en Configuración › Cuentas.'],
+    ['a_t1', 'Crear la app y su Sandbox en TikTok', `${ext('https://developers.tiktok.com/apps', 'TikTok for Developers › Manage apps')} Con Sandbox no hay que esperar aprobación: hasta 10 cuentas, con vistas, me gusta, comentarios, compartidos y seguidores.`],
+    ['a_t2', 'Agregar sus cuentas en Target users', 'Dentro del Sandbox, entre con cada cuenta de TikTok de la universidad.'],
+    ['a_t3', 'Guardar las claves en Supabase', 'Edge Functions › Secrets: <code>TIKTOK_CLIENT_KEY</code>, <code>TIKTOK_CLIENT_SECRET</code>, <code>TIKTOK_REDIRECT_URI</code> y <code>TIKTOK_STATE</code>. Nunca en el chat ni en el navegador.'],
+    ['a_t4', 'Autorizar cada cuenta (una vez)', 'Abrir <code>https://&lt;PROJECT_REF&gt;.supabase.co/functions/v1/tiktok-auth/?conectar=&lt;TIKTOK_STATE&gt;</code> con la sesión de esa cuenta. ARTI la conecta sola.'],
   ]],
   ['Que corra solo cada día', [
     ['a_c1', 'Activar la programación diaria', 'Database › Extensions: active <code>pg_cron</code> y <code>pg_net</code>. Ejecute <code>supabase/cron.sql</code> con su PROJECT_REF. Corre a las 06:00 (Ecuador) y las historias de Instagram cada 4 horas.'],
