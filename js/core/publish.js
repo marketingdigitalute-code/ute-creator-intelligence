@@ -59,3 +59,28 @@ export function checkPiece(r, acc, now = new Date()) {
   }
   return { stop, warn: [...new Set(warn)] };
 }
+
+/** Cuenta que corresponde a esta en otra red: la que ya se usó junto a ella, o la única de su facultad. Si no está claro devuelve null y elige la persona. */
+export function pairAccount(accounts, plan, acc, platform) {
+  const xs = accounts.filter((a) => a.platform === platform && a.id !== acc.id); const has = (id) => xs.some((a) => a.id === id);
+  const groups = new Set(plan.filter((r) => r.multi_id && r.account_id === acc.id).map((r) => r.multi_id)); const n = new Map();
+  for (const r of plan) if (groups.has(r.multi_id) && has(r.account_id)) n.set(r.account_id, (n.get(r.account_id) || 0) + 1);
+  const used = [...n].sort((a, b) => b[1] - a[1]); if (used.length && used[0][1] !== used[1]?.[1]) return used[0][0];
+  const same = acc.unit_id ? xs.filter((a) => a.unit_id === acc.unit_id) : []; return same.length === 1 ? same[0].id : null;
+}
+/** Redes donde la pieza todavía no sale y podría salir. */
+export function missingPlatforms(accounts, rows) {
+  const on = new Set(rows.map((r) => r.platform)); const story = rows[0]?.format === 'historia';
+  return ['instagram', 'facebook', 'tiktok'].filter((p) => !on.has(p) && !(story && p === 'tiktok') && accounts.some((a) => a.platform === p));
+}
+
+// TikTok se programa a mano en TikTok Studio. La marca queda en el historial de la pieza con la fecha y una huella del contenido:
+// si después cambia algo, ARTI sabe que lo programado en TikTok quedó viejo.
+const TT = 'Programada en TikTok Studio';
+const print = (r) => { let h = 5381; for (const c of `${r.copy || ''}|${(r.media || []).map((m) => m.path).join()}`) h = ((h * 33) ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
+export const tiktokNote = (r) => `${TT} para ${planKey(r).trim()} (ref. ${print(r)})`;
+/** 'pendiente' (sin programar), 'lista' o 'cambio' (se programó y luego cambió la pieza). */
+export function tiktokState(events, r) {
+  const e = (events || []).filter((x) => x.plan_id === r.id && (x.note || '').startsWith(TT)).sort((a, b) => (a.at < b.at ? 1 : -1))[0];
+  return !e ? 'pendiente' : e.note === tiktokNote(r) ? 'lista' : 'cambio';
+}

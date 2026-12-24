@@ -4,14 +4,15 @@ import { PLATFORMS, FORMATS } from '../core/analytics.js';
 import { store } from '../core/store.js';
 import { siblings } from '../core/plan-order.js';
 import { JOB, changesSince, checkPiece, isAuto, jobOf, liveJob, planInstant, planKey, staleJob } from '../core/publish.js';
+import { bindTiktok, readyHtml, bindReady, tiktokLine, tiktokNotice } from './platforms.js';
 
 const BUCKET = 'plan-media';
 /** Solo existe con Supabase y después de ejecutar supabase/auto-publish.sql. */
 export const canPublish = () => store.mode === 'supabase' && (store.state.publish_settings || []).length > 0 && store.planHas('media');
-const isOn = () => !!store.state.publish_settings?.[0]?.enabled;
-const ecTime = (iso) => (iso ? new Intl.DateTimeFormat('es-EC', { timeZone: 'America/Guayaquil', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso)) : '');
-const accOf = (id) => store.state.accounts.find((a) => a.id === id);
-const accName = (id) => { const a = accOf(id); return a ? `${PLATFORMS[a.platform]} · ${a.handle}` : ''; };
+export const isOn = () => !!store.state.publish_settings?.[0]?.enabled;
+export const ecTime = (iso) => (iso ? new Intl.DateTimeFormat('es-EC', { timeZone: 'America/Guayaquil', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso)) : '');
+export const accOf = (id) => store.state.accounts.find((a) => a.id === id);
+export const accName = (id) => { const a = accOf(id); return a ? `${PLATFORMS[a.platform]} · ${a.handle}` : ''; };
 const chip = (j) => `<span class="pl-st" style="--sc:${JOB[j.status][1]}">${JOB[j.status][0]}</span>`;
 const safeUrl = (u) => (/^https:\/\//.test(u || '') ? u : '');
 
@@ -39,12 +40,12 @@ async function upload(file) {
   if (error) throw new Error(/exceeded|too large|size/i.test(error.message) ? `pesa ${Math.round(blob.size / 1048576)} MB y supera el límite de Supabase (50 MB en el plan gratuito). Expórtelo más liviano.` : error.message);
   return { path, type, name: file.name.slice(0, 120), size: blob.size, ...(video ? await videoInfo(file) : { w: img.w, h: img.h }) };
 }
-async function links(media) {
+export async function links(media, download = false) {
   if (!media.length) return {};
-  const { data } = await store.supabase.storage.from(BUCKET).createSignedUrls(media.map((m) => m.path), 3600);
+  const { data } = await store.supabase.storage.from(BUCKET).createSignedUrls(media.map((m) => m.path), 3600, download ? { download: true } : undefined);
   return Object.fromEntries((data || []).filter((x) => x.signedUrl).map((x) => [x.path, x.signedUrl]));
 }
-const mediaHtml = (media, url, edit) => media.map((m, i) => `<figure class="pb-m">${!url[m.path] ? '<div class="pb-x small muted">Archivo no disponible</div>' : m.type.startsWith('video/') ? `<video src="${esc(url[m.path])}" controls preload="metadata"></video>` : `<img src="${esc(url[m.path])}" alt="${esc(m.name)}">`}
+export const mediaHtml = (media, url, edit) => media.map((m, i) => `<figure class="pb-m">${!url[m.path] ? '<div class="pb-x small muted">Archivo no disponible</div>' : m.type.startsWith('video/') ? `<video src="${esc(url[m.path])}" controls preload="metadata"></video>` : `<img src="${esc(url[m.path])}" alt="${esc(m.name)}">`}
   <figcaption class="small"><span title="${esc(m.name)}">${media.length > 1 ? `${i + 1}. ` : ''}${esc(m.name)}</span>${edit ? `${i ? `<button type="button" class="btn ghost sm" data-pbup="${i}" aria-label="Mover antes">‹</button>` : ''}<button type="button" class="btn ghost sm" data-pbdel="${i}" aria-label="Quitar archivo">✕</button>` : ''}</figcaption></figure>`).join('');
 
 /** Sección del editor de piezas. o = { r, saved, isDirty, touch, done }: r es la pieza en edición; saved(), la guardada (o null si es nueva). */
@@ -57,8 +58,7 @@ export async function mountPublish(host, o) {
     const running = rows.some((x) => ['publicando', 'publicado', 'revisar'].includes(jobOf(store.state.publish_jobs, x.id)?.status));
     const line = (x) => {
       const a = accOf(x.account_id); const j = jobOf(store.state.publish_jobs, x.id); const live = liveJob(store.state.publish_jobs, x); const c = checkPiece(x, a);
-      if (!isAuto(x.platform)) return `<li><b>${esc(accName(x.account_id))}</b> <span class="small muted">TikTok no acepta esta vía para cuentas propias. Prográmela en TikTok Studio:</span>
-        <span class="row pb-acts"><button type="button" class="btn sm" data-pbcopy>Copiar copy</button>${r.media[0] && url[r.media[0].path] ? `<a class="btn sm" href="${esc(url[r.media[0].path])}" target="_blank" rel="noopener" download>Abrir archivo</a>` : ''}<a class="btn sm" href="https://www.tiktok.com/tiktokstudio/upload" target="_blank" rel="noopener">TikTok Studio ↗</a></span></li>`;
+      if (!isAuto(x.platform)) return tiktokLine(x);
       if (live) return `<li><b>${esc(accName(x.account_id))}</b> ${chip(live)} <span class="small">${live.status === 'programado' ? `Sale el ${ecTime(live.scheduled_at)}. Autorizó ${esc(live.approved_by_name || 'un administrador')}.` : live.status === 'publicado' ? `${ecTime(live.published_at)} ${safeUrl(live.permalink) ? `<a href="${esc(live.permalink)}" target="_blank" rel="noopener">ver ↗</a>` : ''}` : esc(live.last_error || '')}</span>${store.isAdmin() ? jobActs(live) : ''}</li>`;
       const past = c.stop.filter((t) => t !== 'La fecha y hora ya pasaron.').length === 0;
       return `<li><b>${esc(accName(x.account_id))}</b> ${j && j.status !== 'publicado' ? `${chip(j.status === 'programado' ? { status: 'cancelado' } : j)} <span class="small">${esc(j.status === 'programado' ? 'La pieza cambió después de autorizarla' : j.last_error || '')}</span>` : ''}
@@ -76,7 +76,7 @@ export async function mountPublish(host, o) {
     });
     host.querySelectorAll('[data-pbdel]').forEach((b) => b.addEventListener('click', () => { r.media = r.media.filter((_, i) => i !== +b.dataset.pbdel); o.touch(); draw(); }));
     host.querySelectorAll('[data-pbup]').forEach((b) => b.addEventListener('click', () => { const i = +b.dataset.pbup; const m = [...r.media]; [m[i - 1], m[i]] = [m[i], m[i - 1]]; r.media = m; o.touch(); draw(); }));
-    host.querySelector('[data-pbcopy]')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(rows[0]?.copy || ''); toast('Copy copiado', 'ok'); } catch { toast('No se pudo copiar. Selecciónelo a mano.', 'err'); } });
+    bindTiktok(host, () => draw(), () => !busy && !o.isDirty());
     host.querySelectorAll('[data-pbgo],[data-pbnow]').forEach((b) => b.addEventListener('click', () => authorize(rows.find((x) => x.id === (b.dataset.pbgo || b.dataset.pbnow)), !!b.dataset.pbnow)));
     bindJobActs(host, draw);
   };
@@ -89,7 +89,7 @@ export async function mountPublish(host, o) {
 }
 
 /** Muestra lo que va a salir (y qué cambió, si ya estaba programado) y pide la autorización. rows: la misma pieza en una o varias cuentas. */
-async function askAuthorize(rows, now = false) {
+export async function askAuthorize(rows, now = false) {
   if (!isOn()) { toast('La publicación automática está apagada. Enciéndala en Configuración › Integraciones API.', 'err'); return; }
   const x = rows[0]; const w = [...new Set(rows.flatMap((r) => checkPiece(r, accOf(r.account_id)).warn))]; const url = await links(x.media || []);
   const old = !now && staleJob(store.state.publish_jobs, x); const diff = old ? changesSince(old, x, accName, (f) => FORMATS[f] || f) : [];
@@ -131,8 +131,8 @@ async function offerUpdate(again = true) {
 /** Aviso arriba de Planificación: piezas programadas que alguien cambió y esperan al administrador. */
 export function updateNotice() {
   if (!canPublish()) return '';
-  const xs = (store.state.content_plan || []).filter((r) => r.status !== 'publicado' && staleJob(store.state.publish_jobs, r)); if (!xs.length) return '';
-  return `<div class="pl-note warn"><div><b>${xs.length === 1 ? '1 publicación programada cambió' : `${xs.length} publicaciones programadas cambiaron`} y no ${xs.length === 1 ? 'saldrá' : 'saldrán'} hasta actualizarse.</b> ${store.isAdmin() ? '<button class="btn sm" data-pltab="pub">Revisar</button>' : 'El administrador debe confirmarlo.'}</div></div>`;
+  const xs = (store.state.content_plan || []).filter((r) => r.status !== 'publicado' && staleJob(store.state.publish_jobs, r)); if (!xs.length) return tiktokNotice();
+  return `${tiktokNotice()}<div class="pl-note warn"><div><b>${xs.length === 1 ? '1 publicación programada cambió' : `${xs.length} publicaciones programadas cambiaron`} y no ${xs.length === 1 ? 'saldrá' : 'saldrán'} hasta actualizarse.</b> ${store.isAdmin() ? '<button class="btn sm" data-pltab="pub">Revisar</button>' : 'El administrador debe confirmarlo.'}</div></div>`;
 }
 
 const jobActs = (j) => (j.status === 'programado' ? `<span class="row pb-acts"><button type="button" class="btn sm" data-pbcancel="${esc(j.id)}">Cancelar</button></span>`
@@ -153,10 +153,10 @@ export function queueHtml() {
     ${safeUrl(j.permalink) ? `<a href="${esc(j.permalink)}" target="_blank" rel="noopener">ver ↗</a>` : ''}${r ? ` <button class="btn ghost sm" data-plan="${esc(r.id)}">Abrir pieza</button>` : ''}${j.last_error ? `<span class="small pb-no">${esc(j.last_error)}</span>` : ''}${store.isAdmin() ? jobActs(j) + (r && staleJob(jobs, r) ? (() => { const no = checkPiece(r, accOf(r.account_id)).stop; return no.length ? `<span class="small pb-no">${no.map(esc).join(' ')}</span>` : `<button class="btn primary sm" data-pbupd="${esc(r.id)}">Actualizar</button>`; })() : '') : ''}</li>`; };
   const box = (t, xs, none) => `<div class="card" style="margin-top:14px"><h3>${t}${xs.length ? ` (${xs.length})` : ''}</h3>${xs.length ? `<ul class="pb-l">${xs.map(item).join('')}</ul>` : `<p class="small muted">${none}</p>`}</div>`;
   return `${isOn() ? '' : '<div class="pl-note warn"><div><b>La publicación automática está apagada.</b> No saldrá nada hasta que un administrador la encienda en Configuración › Integraciones API.</div></div>'}
-    ${box('Necesitan atención', by(['revisar', 'error', 'cancelado'], -1).slice(0, 30), 'Nada pendiente.')}${box('Programadas', by(['programado', 'publicando']), 'No hay publicaciones programadas. Abra una pieza aprobada, suba el arte y pulse "Autorizar y programar".')}${box('Publicadas', by(['publicado'], -1, 'published_at').slice(0, 30), 'Todavía no se ha publicado nada desde ARTI.')}`;
+    ${readyHtml()}${box('Necesitan atención', by(['revisar', 'error', 'cancelado'], -1).slice(0, 30), 'Nada pendiente.')}${box('Programadas', by(['programado', 'publicando']), 'No hay publicaciones programadas. Abra una pieza aprobada, suba el arte y pulse "Autorizar y programar".')}${box('Publicadas', by(['publicado'], -1, 'published_at').slice(0, 30), 'Todavía no se ha publicado nada desde ARTI.')}`;
 }
 export function bindQueue(el, ctx) {
-  bindJobActs(el, () => ctx.rerender());
+  bindJobActs(el, () => ctx.rerender()); bindReady(el, ctx); bindTiktok(el, () => ctx.rerender());
   el.querySelectorAll('[data-pbupd]').forEach((b) => b.addEventListener('click', async () => { const r = (store.state.content_plan || []).find((x) => x.id === b.dataset.pbupd); if (r) await askAuthorize([r]); ctx.rerender(); }));
 }
 

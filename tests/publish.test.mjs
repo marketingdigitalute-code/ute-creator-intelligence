@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { bundle } from '../supabase/dashboard/build.mjs';
-import { changesSince, checkPiece, jobOf, liveJob, staleJob } from '../js/core/publish.js';
+import { changesSince, checkPiece, jobOf, liveJob, missingPlatforms, pairAccount, staleJob, tiktokNote, tiktokState } from '../js/core/publish.js';
 
 function fakeDb(T) {
   const from = (t) => {
@@ -137,4 +137,26 @@ test('pieza programada que cambia: se reconoce y se explica qué cambió', () =>
   assert.equal(staleJob([j], moved), j); assert.deepEqual(changesSince(j, moved), [['Fecha y hora', '2027-01-10 18:00', '2027-01-12 18:00'], ['Texto', 'x', 'y']]);
   assert.ok(staleJob([{ ...j, status: 'cancelado', last_error: 'La pieza cambió después de autorizarla' }], r), 'también si se deshizo el cambio: la base ya la detuvo');
   assert.equal(staleJob([{ ...j, status: 'cancelado', last_error: 'Cancelada por el administrador' }], moved), null);
+});
+
+test('otras redes: empareja por historial o facultad y no adivina', () => {
+  const A = [{ id: 'ig', platform: 'instagram', unit_id: 'u' }, { id: 'fb', platform: 'facebook', unit_id: 'u' }, { id: 't1', platform: 'tiktok', unit_id: null }, { id: 't2', platform: 'tiktok', unit_id: null }];
+  assert.equal(pairAccount(A, [], A[0], 'facebook'), 'fb');
+  assert.equal(pairAccount(A, [], A[0], 'tiktok'), null); // sin facultad ni historial: elige la persona
+  const plan = [{ multi_id: 'm', account_id: 'ig' }, { multi_id: 'm', account_id: 't2' }];
+  assert.equal(pairAccount(A, plan, A[0], 'tiktok'), 't2');
+  assert.equal(pairAccount(A, [...plan, { multi_id: 'n', account_id: 'ig' }, { multi_id: 'n', account_id: 't1' }], A[0], 'tiktok'), null); // empate
+  assert.equal(pairAccount(A, [], A[2], 'instagram'), null);
+  assert.deepEqual(missingPlatforms(A, [{ platform: 'instagram', format: 'reel' }]), ['facebook', 'tiktok']);
+  assert.deepEqual(missingPlatforms(A, [{ platform: 'instagram', format: 'historia' }]), ['facebook']);
+});
+
+test('TikTok: la marca de programada deja de valer si la pieza cambia', () => {
+  const r = { id: 'p', planned_date: '2026-12-26', planned_time: '18:00', copy: 'Hola', media: [{ path: 'a.mp4' }] };
+  assert.equal(tiktokState([], r), 'pendiente');
+  const ev = [{ plan_id: 'p', note: tiktokNote(r), at: '1' }, { plan_id: 'p', note: 'Un comentario', at: '2' }];
+  assert.equal(tiktokState(ev, r), 'lista');
+  assert.equal(tiktokState(ev, { ...r, sort_order: 4, title: 'Otro' }), 'lista'); // no afecta a lo que está en TikTok
+  for (const c of [{ copy: 'Chao' }, { planned_time: '19:00' }, { planned_date: '2026-12-27' }, { media: [{ path: 'b.mp4' }] }]) assert.equal(tiktokState(ev, { ...r, ...c }), 'cambio');
+  assert.equal(tiktokState(ev, { ...r, id: 'q' }), 'pendiente');
 });

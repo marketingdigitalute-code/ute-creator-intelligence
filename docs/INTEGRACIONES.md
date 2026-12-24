@@ -98,7 +98,7 @@ El conector solo **lee** métricas; ARTI planifica, no publica. La API de public
 
 ## Publicación automática en Instagram y Facebook
 
-Publica a su hora las piezas de Planificación que un administrador autorizó. TikTok no entra aquí (ver arriba): ARTI deja el archivo y el copy a mano para programarlos en TikTok Studio.
+Publica a su hora las piezas de Planificación que un administrador autorizó. TikTok todavía se programa a mano (ver "TikTok" al final de esta sección).
 
 > Estado (23 dic 2026): probado con respuestas simuladas de Meta y las reglas en una base de prueba. **Aún no se ha publicado nada real.** Los pasos salen de la documentación de Meta: [Instagram](https://developers.facebook.com/docs/instagram-platform/content-publishing/), [Reels de Facebook](https://developers.facebook.com/docs/video-api/guides/reels-publishing), [fotos de Facebook](https://developers.facebook.com/docs/graph-api/reference/page/photos/).
 
@@ -120,6 +120,21 @@ Instalación (una vez):
 (probable) Como la app solo maneja cuentas propias, basta el acceso estándar y no hace falta la revisión de Meta. Lo confirma la primera publicación.
 
 Qué admite: post, carrusel (2 a 10) y reel en ambas redes; historias solo en Instagram. Las imágenes se convierten a JPG. Los videos deben ser MP4 o MOV y, en el plan gratuito de Supabase, de hasta 50 MB. Los archivos se borran de ARTI 7 días después de publicarse, salvo que otra pieza los use; la publicación sigue en la red. No admite música de la biblioteca de Instagram, etiquetas de producto ni colaboradores.
+
+### Elegir la red y repetir en las demás
+
+- Al crear una pieza se toca Instagram, Facebook o TikTok y la lista muestra solo esas cuentas.
+- Al guardarla o aprobarla en una sola red, ARTI pregunta si también sale en las otras. Propone la cuenta que ya se usó junto a esa o la única de su facultad; si no está claro, la elige la persona. Conviene asignar facultad a las cuentas de TikTok en Configuración.
+- Al aprobar, pregunta si se programa ya y dice qué le falta a cada red. Lo aprobado sin programar queda en Planificación > Publicación.
+
+### TikTok
+
+Hoy: ARTI entrega el video, el copy y la hora para TikTok Studio, y la persona marca "Ya la programé". Si la pieza cambia después, avisa que hay que actualizarla; TikTok no deja editar un video programado, hay que borrarlo y subirlo de nuevo.
+
+Vías para automatizarlo (revisado el 24 dic 2026):
+- **API for Business, Accounts API** ([publicar en una cuenta propia](https://business-api.tiktok.com/portal/docs/publish-a-public-video-post-to-an-owned-account/v1.3)): la adecuada para cuentas institucionales. Según guías de terceros exige registro como empresa con correo y web del mismo dominio, un formulario de acceso (desde marzo de 2026) y la revisión de la app. (probable: falta confirmar los requisitos en el portal, que no se pudo leer completo.)
+- **Content Posting API, Direct Post**: descartada. Sus [normas](https://developers.tiktok.com/docs/en/content-sharing-guidelines) ponen como uso no aceptado una herramienta para subir contenido a las cuentas que administra el propio equipo, y sin auditoría todo sale privado.
+- **Content Posting API, bandeja de entrada** ([video.upload](https://developers.tiktok.com/docs/en/content-posting-api-reference-upload-video)): deja el video en el teléfono de quien maneja la cuenta, que debe terminarlo a mano; hasta 5 pendientes por día. Ahorra poco frente a TikTok Studio.
 
 ## Cuentas personales de creadores
 

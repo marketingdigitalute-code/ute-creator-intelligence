@@ -10,6 +10,7 @@ import { store } from '../core/store.js';
 import { byPlan, siblings, collapse, placeInDay } from '../core/plan-order.js';
 import { enableDrag } from '../ui/dragcal.js';
 import { bindQueue, canPublish, mountPublish, queueHtml, updateNotice, watchPublish } from './publish.js';
+import { afterSave, bindPlatforms, platformChips } from './platforms.js';
 
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const pad = (n) => String(n).padStart(2, '0');
@@ -483,6 +484,7 @@ function quickAdd(ctx, date, extra = {}) {
     m.el.innerHTML = `<div class="modal-head"><h2>${WEEKDAYS[weekdayOf(date)]} ${d} de ${MONTHS[mo - 1]}</h2><button class="btn ghost" data-close aria-label="Cerrar">${ICONS.x}</button></div>
       ${dayRows.length ? `<div class="qa-day"><div class="small muted">Ya en este día</div>${collapse(dayRows).map((r) => `<div class="qa-item" data-qopen="${esc(r.id)}" role="button" tabindex="0"><b>${esc(FORMATS[r.format] || '')}</b> “${esc(r.title)}”${r.topic ? ` <span class="pill">${esc(r.topic)}</span>` : ''}</div>`).join('')}</div>` : ''}
       <form class="qa-form" id="qaForm">
+        ${accs.length > 1 ? `${platformChips(accs)}<label>Cuenta <select class="input" name="account_id" required><option value="">Elegir…</option>${accs.map((a) => `<option value="${esc(a.id)}" ${f0.account_id === a.id ? 'selected' : ''}>${esc(accLabel(a))}</option>`).join('')}</select></label>${multiHtml(accs, f0.account_id, f0.extra)}` : ''}
         <label><span>Pilar <span class="muted small">(opcional)</span></span><input class="input" name="topic" maxlength="60" value="${esc(f0.topic)}" placeholder="Escriba el pilar, ej.: Vida universitaria">
           ${used.length ? `<span class="qa-chips">${used.map((t) => `<button type="button" class="pill ${f0.topic === t ? 'p-hi' : ''}" data-qtopic="${esc(t)}">${esc(t)}</button>`).join('')}</span>` : ''}</label>
         <div><div class="qa-lab">Formato</div><span class="qa-chips">${fmts.map((k) => `<button type="button" class="pill ${f0.format === k ? 'p-hi' : ''}" data-qfmt="${k}">${fcode(k)} ${FORMATS[k]}</button>`).join('')}</span></div>
@@ -491,7 +493,6 @@ function quickAdd(ctx, date, extra = {}) {
         <label>Idea de contenido <textarea class="input" name="idea" rows="3" placeholder="De qué trata la pieza, en una o dos frases."></textarea></label>
         <label><span>Guion <span class="muted small">(opcional)</span></span><textarea class="input" name="script" rows="4" placeholder="Hook, desarrollo, cierre… o Slide 1, Slide 2… Una línea por parte."></textarea></label>
         <label><span>Copy <span class="muted small">(opcional)</span></span><textarea class="input" name="copy" rows="2" placeholder="Texto que acompaña la publicación"></textarea></label>
-        ${accs.length > 1 ? `<label>Cuenta <select class="input" name="account_id" required><option value="">Elegir…</option>${accs.map((a) => `<option value="${esc(a.id)}" ${f0.account_id === a.id ? 'selected' : ''}>${esc(accLabel(a))}</option>`).join('')}</select></label>${multiHtml(accs, f0.account_id, f0.extra)}` : ''}
         <div class="row qa-actions"><button type="button" class="btn ghost" id="qaMore" title="Hora, embudo, estado y más">Más opciones</button><span style="flex:1"></span>
           <button type="button" class="btn" id="qaAnother">Guardar y agregar otra este día</button><button class="btn primary" type="submit">Guardar</button></div>
       </form>`;
@@ -499,6 +500,7 @@ function quickAdd(ctx, date, extra = {}) {
     m.el.querySelectorAll('[data-qtopic]').forEach((b) => b.addEventListener('click', () => { f.topic.value = b.dataset.qtopic; m.el.querySelectorAll('[data-qtopic]').forEach((x) => x.classList.toggle('p-hi', x === b)); }));
     m.el.querySelectorAll('[data-qfmt]').forEach((b) => b.addEventListener('click', () => { f0.format = b.dataset.qfmt; m.el.querySelectorAll('[data-qfmt]').forEach((x) => x.classList.toggle('p-hi', x === b)); }));
     f.addEventListener('input', () => { dirty = true; });
+    bindPlatforms(f, ctx, () => f0.format, (k) => f.querySelector(`[data-qfmt="${k}"]`)?.click());
     f.account_id?.addEventListener('change', () => { f0.extra = readMulti(f); f0.account_id = f.account_id.value; f.querySelector('.ml-box').outerHTML = multiHtml(accs, f0.account_id, f0.extra); });
     m.el.querySelectorAll('[data-qopen]').forEach((b) => b.addEventListener('click', () => { const r = (s.content_plan || []).find((x) => x.id === b.dataset.qopen); if (r) { dirty = false; m.close(); openEditor(ctx, r); } }));
     const row = () => {
@@ -511,7 +513,7 @@ function quickAdd(ctx, date, extra = {}) {
       const r = row(); if (!r.account_id) { toast(accs.length ? 'Elija la cuenta' : 'No tiene cuentas asignadas: pida a marketing que le asigne una'); return null; }
       try { const extra = readMulti(f); const { id, failed } = await store.savePlanMulti(r, extra); if (failed.length) toast('Guardada, pero no en todas las cuentas. ' + failed.join(' · ')); dirty = false; f0 = { ...f0, extra, topic: r.topic || '', account_id: r.account_id }; L.plMonth = date.slice(0, 7); return id; } catch (err) { toast('No se pudo guardar: ' + err.message); return null; }
     };
-    f.addEventListener('submit', async (e) => { e.preventDefault(); if (await save()) { toast('Guardado'); m.close(); ctx.rerender(); } });
+    f.addEventListener('submit', async (e) => { e.preventDefault(); const id = await save(); if (id) { toast('Guardado'); m.close(); ctx.rerender(); afterSave(ctx, id, { isNew: true }); } });
     m.el.querySelector('#qaAnother').onclick = async () => { if (await save()) { toast('Guardado. Agregue la siguiente.'); ctx.rerender(); draw(); m.el.querySelector('[name=title]')?.focus(); } };
     m.el.querySelector('#qaMore').onclick = () => { const r = row(); dirty = false; m.close(); openEditor(ctx, { ...r, topic: r.topic || '', objective: r.objective || '', idea: r.idea || '', script: r.script || '', copy: r.copy || '', planned_time: '', _extra: readMulti(f) }); };
     setTimeout(() => m.el.querySelector('[name=title]')?.focus(), 30);
@@ -553,6 +555,7 @@ function openEditor(ctx, r0) {
       <label>Fecha <input class="input" type="date" name="planned_date" required value="${esc(r.planned_date || '')}"></label>
       <label>Hora <input class="input" type="time" name="planned_time" value="${esc(r.planned_time || '')}">
         ${b && b.hours.length ? `<span class="pl-hint">Sugeridas${b.byFormat ? ` para ${esc((FORMATS[r.format] || '').toLowerCase())}` : ''}: ${b.hours.map((h) => `<button type="button" class="pill p-hi" data-hour="${pad(h.h)}:00">${pad(h.h)}:00</button>`).join(' ')}</span>` : a ? '<span class="pl-hint">Sin historial suficiente para sugerir hora.</span>' : ''}</label>
+      ${platformChips(accs)}
       <label>Cuenta <select class="input" name="account_id" required><option value="">Elegir…</option>${s.units.filter((u) => accs.some((x) => x.unit_id === u.id)).map((u) => `<optgroup label="${esc(unitName(s, u.id))}">${accs.filter((x) => x.unit_id === u.id).map((x) => `<option value="${esc(x.id)}" ${r.account_id === x.id ? 'selected' : ''}>${esc(accLabel(x))}</option>`).join('')}</optgroup>`).join('')}${accs.filter((x) => !x.unit_id).map((x) => `<option value="${esc(x.id)}" ${r.account_id === x.id ? 'selected' : ''}>${esc(accLabel(x))}</option>`).join('')}</select></label>
       ${multiHtml(accs, r.account_id, extra)}
       <label>Tipo de contenido <select class="input" name="format">${Object.entries(FORMATS).map(([k, l]) => `<option value="${k}" ${r.format === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -574,6 +577,7 @@ function openEditor(ctx, r0) {
     const f = m.el.querySelector('#plForm');
     mountPublish(m.el.querySelector('#plPub'), { r, saved: () => (isNew ? null : (ctx.state.content_plan || []).find((x) => x.id === orig.id)), isDirty: () => dirty, touch: () => { dirty = true; } });
     const sync = () => { extra = readMulti(f).filter((id) => id !== f.account_id.value); const fd = new FormData(f); for (const [k, v] of fd.entries()) r[k] = v; r.platform = s.accounts.find((x) => x.id === r.account_id)?.platform || r.platform; };
+    bindPlatforms(f, ctx, () => f.format.value, (k) => { f.format.value = k; });
     f.account_id.addEventListener('change', () => { sync(); draw(); });
     f.format.addEventListener('change', () => { sync(); draw(); });
     f.querySelector('.ml-box').addEventListener('change', () => { sync(); f.copy.maxLength = maxOf(); m.el.querySelector('#plMax').textContent = maxOf(); });
@@ -610,7 +614,7 @@ function openEditor(ctx, r0) {
         dirty = false; return id;
       } catch (err) { toast('No se pudo guardar: ' + err.message); return null; }
     };
-    f.addEventListener('submit', async (e) => { e.preventDefault(); const id = await save(); if (id) { toast('Guardado'); m.close(); ctx.rerender(); } });
+    f.addEventListener('submit', async (e) => { e.preventDefault(); const id = await save(); if (id) { toast('Guardado'); m.close(); ctx.rerender(); afterSave(ctx, id, { isNew, approved: orig.status !== 'aprobado' }); } });
     m.el.querySelector('#plWithdraw')?.addEventListener('click', async () => {
       const id = await save(); if (!id) return;
       try { await store.savePlan({ id, status: 'borrador' }); await store.planEvent(id, 'editado', 'Retiró la pieza de revisión').catch(() => {}); toast('Retirada de revisión: vuelve a En producción'); } catch (err) { toast('No se pudo: ' + err.message); }
