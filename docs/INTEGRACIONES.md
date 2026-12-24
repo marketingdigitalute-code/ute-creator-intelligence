@@ -121,6 +121,21 @@ Instalación (una vez):
 
 En la pieza, "Lo que se publica" reúne red, cuenta, tipo, archivo, copy, día y hora, y dice qué falta según lo que pide Meta ([Instagram](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media), [Reels de Facebook](https://developers.facebook.com/documentation/video-api/guides/reels-publishing), revisado el 24 dic 2026). Título, pilar, idea, guion y objetivo son apoyo interno y nunca se envían. El interruptor **Automatizado**, al final de la pieza, muestra cuentas, copy, arte y hora; al aceptar guarda, aprueba, enciende y programa. Al apagarlo se cancela. Si todo estaba detenido y quedaban piezas en cola, el resumen avisa que también se reanudan. El reloj solo ofrece desde 5 minutos en adelante, en cualquier minuto y en hora de Ecuador.
 
+### Música en reels de Instagram: sale sola
+
+En un reel con cuenta de Instagram, "Elegir canción" busca en la música que Meta autoriza para otras apps y ARTI la manda al publicar (`audio_configuration`). No se puede elegir qué parte suena ni ver la mezcla antes. En Facebook el reel sale con el sonido del video.
+
+- **Instalar:** pegue `supabase/dashboard/auto-publish.ts` en la función `auto-publish` y ejecute `supabase/reels-music.sql` (también si vuelve a ejecutar `auto-publish.sql`).
+- Cambiar la canción de una pieza programada la detiene hasta actualizarla, igual que el copy o la hora.
+
+### Música de Instagram o Facebook: aviso al celular
+
+La API de Meta solo describe música para reels ([Audio API](https://developers.facebook.com/documentation/instagram-platform/content-publishing/audio-api)). Para historias y posts, encienda "Con música, avisarme al celular": a la hora, ARTI avisa a quien lo encendió y al creador de la pieza. Al tocar el aviso se abre la pieza lista: comparte el arte a la red, el copy ya está copiado y la persona pone la canción y publica. Una pieza sale sola o con aviso, nunca las dos.
+
+- **Instalar:** ejecute `supabase/push-notify.sql` y despliegue la función `push-notify` (código en `supabase/dashboard/push-notify.ts`) sin verificación de JWT. No necesita secretos: crea su par de claves la primera vez y lo guarda en `push_keys`, que solo lee el servidor.
+- **Cada persona, en su celular:** Android, abrir ARTI en Chrome y tocar "Avisos al celular". iPhone (iOS 16.4 o más), Safari › Compartir › Agregar a inicio, abrir desde el icono y activar ahí ([WebKit](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)).
+- Si la pieza cambia de hora, el aviso se mueve con ella. Si el programador estuvo caído más de 30 minutos, el aviso no sale tarde y queda anotado en la pieza.
+
 Qué admite: post, carrusel (2 a 10), reel e historia (1 imagen, o 1 video de hasta 60 s, sin texto) en ambas redes. Las imágenes se convierten a JPG. Los videos deben ser MP4 o MOV y, en el plan gratuito de Supabase, de hasta 50 MB. Los archivos se borran de ARTI 7 días después de publicarse, salvo que otra pieza los use; la publicación sigue en la red. No admite música de la biblioteca de Instagram, etiquetas de producto ni colaboradores.
 
 ### Elegir la red y repetir en las demás

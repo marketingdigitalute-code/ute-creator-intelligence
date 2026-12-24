@@ -22,6 +22,7 @@ export const ICONS = {
   building: P('<path d="M4 21V8l8-5 8 5v13"/><path d="M9 21v-6h6v6M8 11h.01M12 11h.01M16 11h.01"/>'),
   flag: P('<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>'),
   compare: P('<path d="M7 4v16M17 4v16M3 8h8M13 16h8"/>'),
+  music: P('<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>'),
   clock: P('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
   clockoff: P('<path d="M20.8 13.5A9 9 0 1 0 13 20.9"/><path d="M12 7v5l2 1"/><path d="M16 16l5 5M21 16l-5 5"/>'),
   trash: P('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>'),

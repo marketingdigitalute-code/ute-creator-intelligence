@@ -1506,3 +1506,14 @@ body.presenting .overlay { z-index: 10001; }
 .ml-box .ml-i { display: inline-flex; flex-direction: row; gap: 6px; align-items: center; padding: 5px 10px; border: 1px solid var(--line); border-radius: 99px; background: #fff; font-size: 13px; font-weight: 500; cursor: pointer; }
 .ml-box .ml-i:has(:checked) { border-color: var(--ute-blue); background: #EEF2FA; }
 .ml-box .ml-i input { width: auto; margin: 0; }
+
+/* Aviso al celular */
+.pb label.sw + .btn { margin: 0 0 6px; } .pb label.sw + label.sw { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); } .side-foot .btn svg, .av-n svg { width: 15px; height: 15px; vertical-align: -2px; }
+.av-ready { display: grid; gap: 12px; } .av-ready .modal-head { margin: 0; } .av-ready h2 { overflow-wrap: anywhere; } .av-ready .pb-ms img, .av-ready .pb-ms video { max-height: 38vh; width: auto; margin: 0 auto; } .av-go { width: 100%; min-height: 50px; justify-content: center; font-size: 16px; }
+.av-steps { margin: 0; padding-left: 20px; display: grid; gap: 4px; } .av-url { padding: 10px 12px; border: 1px solid var(--line2); border-radius: 10px; overflow-wrap: anywhere; user-select: all; }
+.av-ready .pb-who { margin: 0; gap: 8px; } .av-ready .pb-who > div { min-width: 0; padding: 4px 12px 6px 10px; border-left-width: 4px; } .av-ready .pb-who b { font-size: 16px; } .av-ready .pb-ms { margin: 0; } .av-ready .pb-m figcaption { display: none; }
+@media (max-width: 520px) { .ed-dt { grid-template-columns: 1fr !important; } .av-ready .pb-ms img, .av-ready .pb-ms video { max-height: 30vh; } }
+/* Música del reel */
+.mu { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); } .mu small { display: block; } .mu svg, .pb-tune svg { width: 16px; height: 16px; vertical-align: -3px; }
+.mu-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; } .mu-mode label { display: flex; gap: 8px; align-items: start; border: 1px solid var(--line2); border-radius: 10px; padding: 8px 10px; cursor: pointer; } .mu-mode label:has(:checked) { border-color: var(--ute-blue); background: #EEF2FA; } .mu-mode small { display: block; }
+.mu-l { max-height: 44vh; overflow: auto; } .mu-i { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); } .mu-i img, .mu-i > i { width: 42px; height: 42px; border-radius: 6px; object-fit: cover; flex: none; } .mu-i > i { display: grid; place-items: center; background: #EEF2FA; } .mu-i > i svg { width: 18px; } .mu-i span { flex: 1; min-width: 0; } .mu-i b, .mu-i small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

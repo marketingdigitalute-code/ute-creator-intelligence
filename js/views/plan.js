@@ -7,10 +7,11 @@ import { esc, ICONS, modal, toast, confirmBox, PLAT_COLOR, isNum } from '../ui/c
 import { PLATFORMS, FORMATS, FORMAT_COLOR, FORMAT_SHORT, FUNNEL, WEEKDAYS, weekdayOf } from '../core/analytics.js';
 import { pageHead } from './shared.js';
 import { store } from '../core/store.js';
-import { firstSlot, needList, planInstant, scheduledOf, slots } from '../core/publish.js';
+import { firstSlot, isAuto, needList, planInstant, scheduledOf, slots } from '../core/publish.js';
 import { byPlan, siblings, collapse, formatFor, placeInDay } from '../core/plan-order.js';
 import { enableDrag } from '../ui/dragcal.js';
-import { bindQueue, canPublish, mountPublish, pieceMenu, whoHtml, queueHtml, updateNotice, watchPublish } from './publish.js';
+import { bindQueue, canPublish, ecTime, mountPublish, pieceMenu, whoHtml, queueHtml, refreshJobs, updateNotice, watchPublish } from './publish.js';
+import { canRemind, deviceNotice, remindedOf, setReminder } from './aviso.js';
 import { afterSave, bindPlatforms, platformChips, automate } from './platforms.js';
 
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -169,9 +170,9 @@ function card(r, s, comp) {
   const sib = siblings(s.content_plan || [], r); const n = sib.length;
   const st = STATUS[r.status] || STATUS.idea;
   const cs = (r._rows || [r]).map((x) => comp?.get(x.id)).filter(Boolean).sort((a, b) => WORST.indexOf(a.k) - WORST.indexOf(b.k)); const c = cs[0]; const cc = c && COMP[c.k];
-  const sc = scheduledOf(s.publish_jobs, sib); const scT = sc && (sc.on < sc.total ? `Programada en ${sc.on} de ${sc.total} cuentas` : 'Programada: sale sola');
-  return `<div class="pl-wrap"><button class="pl-card fmt-${esc(r.format || 'otro')} ${r.status === 'cambios' ? 'is-cambios' : ''}" data-plan="${esc(r.id)}" style="--pc:${FORMAT_COLOR[r.format] || '#999'};--sc:${st[1]}" title="${esc(`${r.title}\n${FORMATS[r.format] || ''}\n${accLines(s, { _rows: sib }).join('\n')}\n${scT || st[0]}${!sc && cc && c.k !== 'programado' ? ` · ${cc[0]}` : ''}`)}">
-    ${r.planned_time ? `<span class="pl-t">${esc(r.planned_time)}</span>` : ''}<span class="pl-f" style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}">${FORMAT_SHORT[r.format] || '·'}</span><span class="pl-n">${esc(r.title)}</span>${sc ? `<i class="pl-ok ${sc.on < sc.total ? 'is-part' : ''}" role="img" aria-label="${scT}" title="${scT}">${ICONS.clockok}</i>` : cc && cc[2] ? `<i class="pl-c" style="--cc:${cc[1]}" title="${cc[0]}">${cc[2]}</i>` : `<i class="pl-s" title="${st[0]}"></i>`}${n > 1 ? `<span class="pl-m">⧉ ${n} cuentas</span>` : ''}</button><button type="button" class="pl-q" data-plq="${esc(r.id)}" aria-haspopup="menu" aria-label="Acciones de ${esc(r.title)}" title="Desprogramar o borrar">⋮</button></div>`;
+  const av = remindedOf(sib).length; const sc = scheduledOf(s.publish_jobs, sib); const scT = sc && (sc.on < sc.total ? `Programada en ${sc.on} de ${sc.total} cuentas` : 'Programada: sale sola');
+  return `<div class="pl-wrap"><button class="pl-card fmt-${esc(r.format || 'otro')} ${r.status === 'cambios' ? 'is-cambios' : ''}" data-plan="${esc(r.id)}" style="--pc:${FORMAT_COLOR[r.format] || '#999'};--sc:${st[1]}" title="${esc(`${r.title}\n${FORMATS[r.format] || ''}\n${accLines(s, { _rows: sib }).join('\n')}\n${scT || (av ? 'Con aviso al celular' : st[0])}${!sc && !av && cc && c.k !== 'programado' ? ` · ${cc[0]}` : ''}`)}">
+    ${r.planned_time ? `<span class="pl-t">${esc(r.planned_time)}</span>` : ''}<span class="pl-f" style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}">${FORMAT_SHORT[r.format] || '·'}</span><span class="pl-n">${esc(r.title)}</span>${sc ? `<i class="pl-ok ${sc.on < sc.total ? 'is-part' : ''}" role="img" aria-label="${scT}" title="${scT}">${ICONS.clockok}</i>` : av ? `<i class="pl-ok" role="img" aria-label="Con aviso al celular" title="Con aviso al celular">${ICONS.bell}</i>` : cc && cc[2] ? `<i class="pl-c" style="--cc:${cc[1]}" title="${cc[0]}">${cc[2]}</i>` : `<i class="pl-s" title="${st[0]}"></i>`}${n > 1 ? `<span class="pl-m">⧉ ${n} cuentas</span>` : ''}</button><button type="button" class="pl-q" data-plq="${esc(r.id)}" aria-haspopup="menu" aria-label="Acciones de ${esc(r.title)}" title="Desprogramar o borrar">⋮</button></div>`;
 }
 
 const TABS = () => [...(isStaffUser() ? [['inv', 'Calendarios'], ['cal', 'Calendario'], ['cum', 'Cumplimiento']] : [['inv', 'Mis calendarios'], ['cal', 'Calendario'], ['cum', 'Mi cumplimiento']]), ...(canPublish() ? [['pub', 'Publicación']] : [])];
@@ -208,7 +209,7 @@ export const planView = {
   after(el, ctx) {
     const L = ctx.local; const s = ctx.state;
     const shift = (k) => { const [y, m] = L.plMonth.split('-').map(Number); const d = new Date(y, m - 1 + k, 1); L.plMonth = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; ctx.rerender(); };
-    watchPublish(ctx); if (L.plTab === 'pub') bindQueue(el, ctx);
+    watchPublish(ctx); deviceNotice(el); if (L.plTab === 'pub') bindQueue(el, ctx);
     el.querySelector('#plPrev')?.addEventListener('click', () => shift(-1));
     el.querySelector('#plNext')?.addEventListener('click', () => shift(1));
     el.querySelector('#plToday')?.addEventListener('click', () => { L.plMonth = today().slice(0, 7); ctx.rerender(); });
@@ -587,7 +588,7 @@ ${esc(r.copy || '')}</textarea></label>
     </form>`;
     const f = m.el.querySelector('#plForm');
     const cur = () => ({ ...r, ...Object.fromEntries(new FormData(f)), platform: s.accounts.find((x) => x.id === f.account_id.value)?.platform || r.platform });
-    mountPublish(m.el.querySelector('#plPub'), { r, form: f, turnOn: canProg ? () => turnOn() : null, art: m.el.querySelector('#plArt'), now: cur, redraw: () => { if (m.el.isConnected) { sync(); draw(); } }, saved: () => (isNew ? null : (ctx.state.content_plan || []).find((x) => x.id === orig.id)), isDirty: () => dirty, touch: () => { dirty = true; } });
+    mountPublish(m.el.querySelector('#plPub'), { r, form: f, turnOn: canProg ? () => turnOn() : null, remind: canProg && canRemind() ? (...a) => remind(...a) : null, art: m.el.querySelector('#plArt'), now: cur, redraw: () => { if (m.el.isConnected) { sync(); draw(); } }, saved: () => (isNew ? null : (ctx.state.content_plan || []).find((x) => x.id === orig.id)), isDirty: () => dirty, touch: () => { dirty = true; } });
     const sync = () => { extra = readMulti(f).filter((id) => id !== f.account_id.value); const fd = new FormData(f); for (const [k, v] of fd.entries()) r[k] = v; r.platform = s.accounts.find((x) => x.id === r.account_id)?.platform || r.platform; };
     // El post en cada cuenta elegida, tal como está el formulario.
     const drafted = () => { const x = cur(); const all = [x, ...readMulti(f).filter((id) => id !== x.account_id).map((id) => { const a = s.accounts.find((y) => y.id === id); return { ...x, id: sib0.find((y) => y.account_id === id)?.id, account_id: id, platform: a.platform, format: formatFor(a.platform, x.format) }; })]; return all; };
@@ -630,7 +631,7 @@ ${esc(r.copy || '')}</textarea></label>
       const acc = s.accounts.find((x) => x.id === r.account_id);
       if (!acc) { toast('Elija una cuenta'); return null; }
       const row = { id: r.id, title: r.title.trim(), topic: (r.topic || '').trim() || null, account_id: acc.id, platform: acc.platform, unit_id: acc.unit_id || null, format: r.format || null, planned_date: r.planned_date, planned_time: r.planned_time || null,
-        funnel_stage: r.funnel_stage || null, status: (f.status.disabled ? orig.status : r.status) || 'idea', copy: r.copy || null, script: r.script || null, objective: (r.objective || '').trim() || null, idea: (r.idea || '').trim() || null, creator_id: (isStaff ? r.creator_id : (orig.creator_id || store.user.creator_id)) || null, calendar: r.calendar ?? (L.plCal || ''), ...(canPublish() ? { media: r.media || [] } : {}) };
+        funnel_stage: r.funnel_stage || null, status: (f.status.disabled ? orig.status : r.status) || 'idea', copy: r.copy || null, script: r.script || null, objective: (r.objective || '').trim() || null, idea: (r.idea || '').trim() || null, creator_id: (isStaff ? r.creator_id : (orig.creator_id || store.user.creator_id)) || null, calendar: r.calendar ?? (L.plCal || ''), ...(canPublish() ? { media: r.media || [] } : {}), ...(canPublish() && store.planHas('audio') ? { audio: r.audio || null } : {}) };
       const changed = !isNew && CONTENT.filter((k) => String(row[k] ?? '') !== String(orig[k] ?? ''));
       if (locked && changed.length) { row.status = 'en_revision'; row.submitted_at = new Date().toISOString(); }
       if (!row.id) delete row.id;
@@ -650,6 +651,18 @@ ${esc(r.copy || '')}</textarea></label>
       } catch (err) { toast('No se pudo guardar: ' + err.message); return null; }
     };
     f.addEventListener('submit', async (e) => { e.preventDefault(); const id = await save(); if (id) { toast('Guardado'); m.close(); ctx.rerender(); afterSave(ctx, id, { isNew, approved: orig.status !== 'aprobado', art: files(r) !== files(orig) }); } });
+    // Interruptor "Con música": guarda la pieza y a su hora avisa al celular en vez de publicarla sola.
+    const remind = async (on, rows) => {
+      if (!on) { if (await setReminder(rows, false)) toast('Aviso apagado', 'ok'); return; }
+      times(); if (r._busy) { toast('Espere a que termine de subir el archivo.'); return; }
+      if (!f.title.value.trim()) f.title.value = (f.copy.value.trim().split('\n')[0] || FORMATS[f.format.value]).slice(0, 80);
+      if (!f.reportValidity()) return;
+      const want = drafted().filter((x) => isAuto(x.platform)); const miss = !want.length ? ['Elija una cuenta de Instagram o Facebook.'] : [...(r.media?.length ? [] : ['Falta subir el arte o el video.']), ...(f.planned_time.value ? [] : ['Elija el día y la hora.'])];
+      if (miss.length) { toast(miss.join(' '), 'err'); return; }
+      const id = await save(true); if (!id) return; m.close(); const accs2 = new Set(want.map((x) => x.account_id)); const all = store.state.content_plan; const saved = all.find((x) => x.id === id);
+      if (await setReminder(siblings(all, saved).filter((x) => accs2.has(x.account_id)), true)) toast(`Le avisamos al celular el ${ecTime(planInstant(saved))}`, 'ok');
+      await refreshJobs(); ctx.rerender();
+    };
     // Interruptor "Automatizado": al encenderlo muestra el resumen y pregunta.
     const turnOn = async () => {
       times(); // el reloj pudo quedarse atrás mientras se llenaba la pieza
