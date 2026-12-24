@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { bundle } from '../supabase/dashboard/build.mjs';
-import { changesSince, checkPiece, jobOf, liveJob, firstSlot, missingPlatforms, needList, pairAccount, slots, staleJob, tiktokNote, tiktokState } from '../js/core/publish.js';
+import { changesSince, checkPiece, jobOf, liveJob, firstSlot, missingPlatforms, needList, pairAccount, scheduledOf, slots, staleJob, tiktokNote, tiktokState } from '../js/core/publish.js';
+import { changed } from '../js/core/fresh.js';
 
 function fakeDb(T) {
   const from = (t) => {
@@ -211,4 +212,16 @@ test('el reloj solo ofrece desde 10 minutos en adelante, en hora de Ecuador', ()
   assert.equal(firstSlot(new Date('2027-01-11T04:55:00Z')).date, '2027-01-11'); // 23:55: ya ofrece el día siguiente
   const r = { platform: 'instagram', format: 'imagen', status: 'aprobado', planned_date: '2027-01-10', planned_time: '16:50', copy: 'x', media: [{ path: 'a', type: 'image/jpeg' }] };
   assert.match(checkPiece(r, { platform: 'instagram', api_enabled: true, external_id: '1' }, now).stop.join(), /10 minutos/);
+});
+
+test('calendario: una pieza se ve programada según sus cuentas', () => {
+  const r = { id: 'p', planned_date: '2027-01-10', planned_time: '18:00', copy: '', format: 'historia', account_id: 'a', platform: 'instagram', media: [jpg('a.jpg')] }, fb = { ...r, id: 'q', account_id: 'b', platform: 'facebook' };
+  const j = { id: 'j', plan_id: 'p', status: 'programado', approved_at: '1', caption: '', planned_key: '2027-01-10 18:00', format: 'historia', account_id: 'a', media: [jpg('a.jpg')] };
+  assert.deepEqual(scheduledOf([j], [r]), { on: 1, total: 1 }); assert.deepEqual(scheduledOf([j], [r, fb, { ...r, id: 't', platform: 'tiktok' }]), { on: 1, total: 2 });
+  assert.equal(scheduledOf([{ ...j, status: 'cancelado' }], [r]), null); assert.equal(scheduledOf([j], [{ ...r, planned_time: '19:00' }]), null);
+});
+
+test('versión nueva: solo avisa si algún archivo en uso cambió', async () => {
+  const base = new Map([['a.js', '1'], ['b.js', '2']]); assert.equal(await changed(base, async (u) => base.get(u)), false);
+  assert.equal(await changed(base, async (u) => (u === 'b.js' ? '3' : '1')), true); await assert.rejects(changed(base, async () => { throw new Error('sin red'); }));
 });

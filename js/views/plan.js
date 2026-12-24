@@ -7,7 +7,7 @@ import { esc, ICONS, modal, toast, confirmBox, PLAT_COLOR, isNum } from '../ui/c
 import { PLATFORMS, FORMATS, FORMAT_COLOR, FORMAT_SHORT, FUNNEL, WEEKDAYS, weekdayOf } from '../core/analytics.js';
 import { pageHead } from './shared.js';
 import { store } from '../core/store.js';
-import { firstSlot, needList, planInstant, slots } from '../core/publish.js';
+import { firstSlot, needList, planInstant, scheduledOf, slots } from '../core/publish.js';
 import { byPlan, siblings, collapse, formatFor, placeInDay } from '../core/plan-order.js';
 import { enableDrag } from '../ui/dragcal.js';
 import { bindQueue, canPublish, mountPublish, whoHtml, queueHtml, updateNotice, watchPublish } from './publish.js';
@@ -169,8 +169,9 @@ function card(r, s, comp) {
   const sib = siblings(s.content_plan || [], r); const n = sib.length;
   const st = STATUS[r.status] || STATUS.idea;
   const cs = (r._rows || [r]).map((x) => comp?.get(x.id)).filter(Boolean).sort((a, b) => WORST.indexOf(a.k) - WORST.indexOf(b.k)); const c = cs[0]; const cc = c && COMP[c.k];
-  return `<button class="pl-card fmt-${esc(r.format || 'otro')} ${r.status === 'cambios' ? 'is-cambios' : ''}" data-plan="${esc(r.id)}" style="--pc:${FORMAT_COLOR[r.format] || '#999'};--sc:${st[1]}" title="${esc(`${r.title}\n${FORMATS[r.format] || ''}\n${accLines(s, { _rows: sib }).join('\n')}\n${st[0]}${cc && c.k !== 'programado' ? ` · ${cc[0]}` : ''}`)}">
-    ${r.planned_time ? `<span class="pl-t">${esc(r.planned_time)}</span>` : ''}<span class="pl-f" style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}">${FORMAT_SHORT[r.format] || '·'}</span><span class="pl-n">${esc(r.title)}</span>${cc && cc[2] ? `<i class="pl-c" style="--cc:${cc[1]}" title="${cc[0]}">${cc[2]}</i>` : `<i class="pl-s" title="${st[0]}"></i>`}${n > 1 ? `<span class="pl-m">⧉ ${n} cuentas</span>` : ''}</button>`;
+  const sc = scheduledOf(s.publish_jobs, sib); const scT = sc && (sc.on < sc.total ? `Programada en ${sc.on} de ${sc.total} cuentas` : 'Programada: sale sola');
+  return `<button class="pl-card fmt-${esc(r.format || 'otro')} ${r.status === 'cambios' ? 'is-cambios' : ''}" data-plan="${esc(r.id)}" style="--pc:${FORMAT_COLOR[r.format] || '#999'};--sc:${st[1]}" title="${esc(`${r.title}\n${FORMATS[r.format] || ''}\n${accLines(s, { _rows: sib }).join('\n')}\n${scT || st[0]}${!sc && cc && c.k !== 'programado' ? ` · ${cc[0]}` : ''}`)}">
+    ${r.planned_time ? `<span class="pl-t">${esc(r.planned_time)}</span>` : ''}<span class="pl-f" style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}">${FORMAT_SHORT[r.format] || '·'}</span><span class="pl-n">${esc(r.title)}</span>${sc ? `<i class="pl-ok ${sc.on < sc.total ? 'is-part' : ''}" role="img" aria-label="${scT}" title="${scT}">${ICONS.clockok}</i>` : cc && cc[2] ? `<i class="pl-c" style="--cc:${cc[1]}" title="${cc[0]}">${cc[2]}</i>` : `<i class="pl-s" title="${st[0]}"></i>`}${n > 1 ? `<span class="pl-m">⧉ ${n} cuentas</span>` : ''}</button>`;
 }
 
 const TABS = () => [...(isStaffUser() ? [['inv', 'Calendarios'], ['cal', 'Calendario'], ['cum', 'Cumplimiento']] : [['inv', 'Mis calendarios'], ['cal', 'Calendario'], ['cum', 'Mi cumplimiento']]), ...(canPublish() ? [['pub', 'Publicación']] : [])];
@@ -619,7 +620,8 @@ ${esc(r.copy || '')}</textarea></label>
       if (!(await confirmBox('Eliminar pieza', `Se eliminará "${esc(r.title)}" de la planificación${sib0.length ? ` en sus <b>${sib0.length + 1} cuentas</b>. Para quitarla de una sola, cancele y desmarque esa cuenta` : ''}. No afecta publicaciones ni métricas.`, 'Eliminar', true))) return;
       try { for (const x of [...sib0, r]) await store.deletePlan(x.id); toast('Pieza eliminada'); m.close(); ctx.rerender(); } catch (err) { toast('No se pudo eliminar: ' + err.message); }
     });
-    const save = async () => {
+    // keep: al automatizar, las cuentas desmarcadas conservan su pieza planificada (solo no se programan).
+    const save = async (keep = false) => {
       if (r._busy) { toast('Espere a que termine de subir el archivo.'); return null; }
       sync();
       if (!f.reportValidity()) return null;
@@ -631,10 +633,10 @@ ${esc(r.copy || '')}</textarea></label>
       if (locked && changed.length) { row.status = 'en_revision'; row.submitted_at = new Date().toISOString(); }
       if (!row.id) delete row.id;
       const gone = sib0.filter((x) => !extra.includes(x.account_id) && x.account_id !== row.account_id);
-      if (gone.length && !(await confirmBox('Quitar de cuentas', `La pieza dejará de estar planificada en <b>${esc(accTxt(s, { _rows: gone }))}</b>. En las demás cuentas sigue igual.`, 'Quitar'))) return null;
+      if (gone.length && !keep && !(await confirmBox('¿Quitar esta cuenta?', `Desmarcó <b>${esc(accTxt(s, { _rows: gone }))}</b>. Si continúa, la pieza se borra del calendario de esa cuenta. En las demás sigue igual.`, 'Sí, quitar'))) return null;
       if ((row.copy || '').length > maxOf()) toast(`El copy supera los ${maxOf()} caracteres que admite una de las cuentas elegidas.`);
       try {
-        const { id, failed } = await store.savePlanMulti(row, extra); if (failed.length) toast('Guardada, pero no en todas las cuentas. ' + failed.join(' · '));
+        const { id, failed } = await store.savePlanMulti(row, keep ? [...extra, ...gone.map((x) => x.account_id)] : extra); if (failed.length) toast('Guardada, pero no en todas las cuentas. ' + failed.join(' · '));
         if (!isNew) {
           if (locked && changed.length) await store.planEvent(id, 'enviado', 'Modificó una pieza aprobada').catch(() => {});
           else if (isStaff && row.status !== orig.status && ['aprobado', 'cambios', 'en_revision'].includes(row.status)) await store.planEvent(id, { aprobado: 'aprobado', cambios: 'cambios', en_revision: 'enviado' }[row.status]).catch(() => {});
@@ -654,7 +656,7 @@ ${esc(r.copy || '')}</textarea></label>
       if (!f.reportValidity()) return;
       const drafts = drafted(); const miss = [...new Set(drafts.flatMap((x) => needList(x, s.accounts.find((a) => a.id === x.account_id)).filter(([, ok, why]) => !ok && why !== 'Está vacío.').map(([k, , why]) => why || k)))]; // sin copy se puede: el resumen lo advierte
       if (miss.length) { toast(miss.join(' '), 'err'); return; }
-      await automate(ctx, drafts, async () => { if (isStaff) f.status.value = 'aprobado'; const id = await save(); if (id) m.close(); return id; });
+      await automate(ctx, drafts, async () => { if (isStaff) f.status.value = 'aprobado'; const id = await save(true); if (id) m.close(); return id; });
     };
     m.el.querySelector('#plWithdraw')?.addEventListener('click', async () => {
       const id = await save(); if (!id) return;

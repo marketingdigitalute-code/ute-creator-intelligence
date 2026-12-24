@@ -32,6 +32,11 @@ export function liveJob(jobs, r) {
   return j;
 }
 
+/** Estado de una pieza para el calendario, sobre todas sus cuentas de Instagram y Facebook: { on, total } o null si nada está programado. */
+export function scheduledOf(jobs, rows) {
+  const auto = rows.filter((r) => isAuto(r.platform)); const on = auto.filter((r) => ['programado', 'publicando'].includes(liveJob(jobs, r)?.status)).length;
+  return on ? { on, total: auto.length } : null;
+}
 /** Autorización que se detuvo porque la pieza cambió (no la que canceló el administrador). La base guarda ese motivo. */
 export function staleJob(jobs, r) {
   const j = jobOf(jobs, r.id); if (!j) return null;
