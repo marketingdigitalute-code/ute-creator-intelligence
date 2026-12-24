@@ -23,12 +23,15 @@ export function slots(date, hour = null, now = new Date()) {
   return { hours, minutes };
 }
 
+/** La canción solo aplica a reels de Instagram: es lo único que admite la API de Meta. */
+export const audioFor = (r) => (r.platform === 'instagram' && ['reel', 'video'].includes(r.format) && r.audio?.id ? r.audio : null);
+const song = (a) => (a ? `${a.id}|${a.mode || ''}` : '');
 /** Última autorización de una pieza. */
 export const jobOf = (jobs, planId) => (jobs || []).filter((j) => j.plan_id === planId).sort((a, b) => (a.approved_at < b.approved_at ? 1 : -1))[0] || null;
 /** ¿Hay una publicación viva? Si la pieza cambió después de autorizarla, la base ya la anuló aunque la pantalla no se haya recargado. */
 export function liveJob(jobs, r) {
   const j = jobOf(jobs, r.id); if (!j || ['error', 'cancelado'].includes(j.status)) return null;
-  if (j.status === 'programado' && (j.caption !== (r.copy || '') || j.planned_key !== planKey(r) || j.format !== r.format || j.account_id !== r.account_id || j.media.map((m) => m.path).join() !== (r.media || []).map((m) => m.path).join())) return null;
+  if (j.status === 'programado' && (j.caption !== (r.copy || '') || j.planned_key !== planKey(r) || j.format !== r.format || j.account_id !== r.account_id || song(j.audio) !== song(audioFor(r)) || j.media.map((m) => m.path).join() !== (r.media || []).map((m) => m.path).join())) return null;
   return j;
 }
 
@@ -49,6 +52,7 @@ export function changesSince(j, r, accName = (x) => x, fmtName = (x) => x) {
   if (j.account_id !== r.account_id) out.push(['Cuenta', accName(j.account_id), accName(r.account_id)]);
   if (j.format !== r.format) out.push(['Formato', fmtName(j.format), fmtName(r.format)]);
   if (j.caption !== (r.copy || '')) out.push(['Texto', j.caption || '(sin texto)', r.copy || '(sin texto)']);
+  const tune = (a) => (a ? `${a.title} (${a.mode === 'fondo' ? 'de fondo' : 'principal'})` : '(sin canción)'); if (song(j.audio) !== song(audioFor(r))) out.push(['Música', tune(j.audio), tune(audioFor(r))]);
   const files = (m) => (m || []).map((x) => x.path).join();
   if (files(j.media) !== files(r.media)) out.push(['Arte o video', (j.media || []).map((x) => x.name || 'archivo').join(', '), (r.media || []).map((x) => x.name || 'archivo').join(', ') || '(sin archivo)']);
   return out;

@@ -631,7 +631,7 @@ ${esc(r.copy || '')}</textarea></label>
       const acc = s.accounts.find((x) => x.id === r.account_id);
       if (!acc) { toast('Elija una cuenta'); return null; }
       const row = { id: r.id, title: r.title.trim(), topic: (r.topic || '').trim() || null, account_id: acc.id, platform: acc.platform, unit_id: acc.unit_id || null, format: r.format || null, planned_date: r.planned_date, planned_time: r.planned_time || null,
-        funnel_stage: r.funnel_stage || null, status: (f.status.disabled ? orig.status : r.status) || 'idea', copy: r.copy || null, script: r.script || null, objective: (r.objective || '').trim() || null, idea: (r.idea || '').trim() || null, creator_id: (isStaff ? r.creator_id : (orig.creator_id || store.user.creator_id)) || null, calendar: r.calendar ?? (L.plCal || ''), ...(canPublish() ? { media: r.media || [] } : {}) };
+        funnel_stage: r.funnel_stage || null, status: (f.status.disabled ? orig.status : r.status) || 'idea', copy: r.copy || null, script: r.script || null, objective: (r.objective || '').trim() || null, idea: (r.idea || '').trim() || null, creator_id: (isStaff ? r.creator_id : (orig.creator_id || store.user.creator_id)) || null, calendar: r.calendar ?? (L.plCal || ''), ...(canPublish() ? { media: r.media || [] } : {}), ...(canPublish() && store.planHas('audio') ? { audio: r.audio || null } : {}) };
       const changed = !isNew && CONTENT.filter((k) => String(row[k] ?? '') !== String(orig[k] ?? ''));
       if (locked && changed.length) { row.status = 'en_revision'; row.submitted_at = new Date().toISOString(); }
       if (!row.id) delete row.id;

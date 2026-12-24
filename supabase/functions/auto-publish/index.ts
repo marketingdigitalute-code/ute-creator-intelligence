@@ -2,6 +2,7 @@
 // auto-publish · Publica en Instagram y Facebook las piezas que el administrador autorizó, a su hora.
 // La llama el programador cada minuto (supabase/auto-publish.sql). Solo toma lo que está en publish_jobs,
 // donde únicamente un administrador puede escribir, y publica la copia exacta que se autorizó.
+// Con {"mode":"audio"} busca canciones para un reel de Instagram; lo puede usar quien tiene permiso de automatizar en esa cuenta.
 // Con {"mode":"check"} revisa token, permisos y cuentas SIN publicar nada (botón "Revisar conexión").
 //
 // Secretos: META_PUBLISH_TOKEN (token con permisos de publicación; es aparte del que lee métricas),
@@ -9,7 +10,7 @@
 // Se despliega SIN verificación de JWT: hace su propio control (administrador o programador).
 // =====================================================================
 import { admin, authorize, cors, json, ecDateTime } from '../_shared/common.ts';
-import { advance, call, MetaError, NoAnswer, PUBLISH_SCOPES } from '../_shared/publish.ts';
+import { advance, call, MetaError, NoAnswer, PUBLISH_SCOPES, searchAudio } from '../_shared/publish.ts';
 
 const V = Deno.env.get('META_GRAPH_VERSION') || 'v27.0';
 const G = `https://graph.facebook.com/${V}`;
@@ -22,6 +23,17 @@ async function pages(token: string) {
   return out;
 }
 const pageOf = (ps: any[], acc: any) => ps.find((p) => (acc.platform === 'facebook' ? p.id : p.instagram_business_account?.id) === acc.external_id);
+
+/** Cuenta de Instagram en la que esta persona puede automatizar, o null. Misma regla que can_publish() en la base. */
+async function mine(db: any, req: Request, id: string) {
+  const { data: { user } } = await db.auth.getUser((req.headers.get('Authorization') || '').replace('Bearer ', '')); if (!user) return null;
+  const { data: p } = await db.from('profiles').select('role,can_publish,creator_id').eq('id', user.id).maybeSingle(); if (!p) return null;
+  if (p.role !== 'admin') {
+    if (!p.can_publish || !['analista', 'creador'].includes(p.role)) return null;
+    if (p.role === 'creador') { const { data: own } = p.creator_id ? await db.from('creator_accounts').select('account_id').eq('creator_id', p.creator_id).eq('account_id', id).maybeSingle() : { data: null }; if (!own) return null; }
+  }
+  return (await db.from('social_accounts').select('*').eq('id', id).eq('platform', 'instagram').eq('api_enabled', true).maybeSingle()).data;
+}
 
 async function check(db: any, token: string) {
   const perms = (await call(`${G}/me/permissions?${new URLSearchParams({ access_token: token })}`)).data || [];
@@ -65,9 +77,17 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   const db = admin();
   try {
-    await authorize(req, db);
     const token = Deno.env.get('META_PUBLISH_TOKEN');
     const body = await req.json().catch(() => ({}));
+    if (body.mode === 'audio') {
+      const acc = await mine(db, req, String(body.account_id || '')); if (!acc) return json({ error: 'No tiene permiso para automatizar en esta cuenta.' }, 403);
+      if (!token) return json({ error: 'Falta el secreto META_PUBLISH_TOKEN en Supabase.' });
+      try {
+        const page = pageOf(await pages(token), acc); if (!page) return json({ error: 'El token de publicación no tiene acceso a esta cuenta.' });
+        return json({ audio: await searchAudio({ page: acc.external_id, token: page.access_token, graph: G }, String(body.q || '').slice(0, 80)) });
+      } catch (e) { return json({ error: `Instagram no entregó la música: ${(e as Error).message}` }); }
+    }
+    await authorize(req, db);
     if (body.mode === 'check') {
       if (!token) return json({ error: 'Falta el secreto META_PUBLISH_TOKEN en Supabase.' });
       try { return json(await check(db, token)); } catch (e) { return json({ error: `Meta respondió: ${(e as Error).message}` }); }

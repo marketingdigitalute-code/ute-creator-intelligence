@@ -226,3 +226,21 @@ test('versión nueva: solo avisa si algún archivo en uso cambió', async () => 
   const base = new Map([['a.js', '1'], ['b.js', '2']]); assert.equal(await changed(base, async (u) => base.get(u)), false);
   assert.equal(await changed(base, async (u) => (u === 'b.js' ? '3' : '1')), true); await assert.rejects(changed(base, async () => { throw new Error('sin red'); }));
 });
+
+test('la canción llega a Instagram solo en los reels, con el volumen elegido', async (t) => {
+  const { advance, searchAudio } = await import('../supabase/functions/_shared/publish.ts'); const sent = []; let last = '';
+  t.mock.method(globalThis, 'fetch', async (url, init) => { last = String(url); if (init?.body) sent.push(new URLSearchParams(init.body.toString())); return new Response(JSON.stringify(last.includes('/ig_audio') ? { audio: [{ audio_id: 77, title: 'Sol', display_artist: 'A', duration_in_ms: 61000, download_url: 'https://x/a.mp3', cover_artwork_thumbnail_uri: null }, { title: 'sin id' }] } : { id: '9', status_code: 'IN_PROGRESS' })); });
+  const c = { page: '1', token: 't', graph: 'https://g', upload: 'https://u', url: async () => 'https://x/a', save: async () => {} }; const audio = { id: '77', title: 'Sol', mode: 'fondo' }; const v = [{ path: 'a.mp4', type: 'video/mp4' }];
+  await advance({ id: 'j', platform: 'instagram', format: 'reel', caption: 'Hola', media: v, step: {}, audio }, c); assert.deepEqual(JSON.parse(sent[0].get('audio_configuration')), { audio_id: '77', audio_volume: 25, video_volume: 100 });
+  await advance({ id: 'j', platform: 'instagram', format: 'historia', caption: '', media: v, step: {}, audio }, c); assert.equal(sent[1].has('audio_configuration'), false);
+  await advance({ id: 'j', platform: 'instagram', format: 'reel', caption: '', media: v, step: {} }, c); assert.equal(sent[2].has('audio_configuration'), false);
+  assert.deepEqual(await searchAudio(c, 'sol'), [{ id: '77', title: 'Sol', artist: 'A', ms: 61000, preview: 'https://x/a.mp3', cover: null }]); assert.match(last, /audio_type=music&user_id=1&search_query=sol/);
+});
+
+test('cambiar la canción detiene lo programado; en Facebook no cuenta', () => {
+  const r = { id: 'p', account_id: 'a', platform: 'instagram', format: 'reel', copy: 'x', media: [], planned_date: '2027-01-15', planned_time: '18:00', audio: { id: '7', title: 'Sol', mode: 'principal' } };
+  const j = { id: 'j', plan_id: 'p', account_id: 'a', format: 'reel', caption: 'x', media: [], planned_key: '2027-01-15 18:00', status: 'programado', approved_at: '1', audio: r.audio };
+  assert.ok(liveJob([j], r)); assert.equal(liveJob([j], { ...r, audio: { ...r.audio, id: '8' } }), null); assert.equal(liveJob([j], { ...r, audio: null }), null);
+  assert.deepEqual(changesSince(j, { ...r, audio: null }), [['Música', 'Sol (principal)', '(sin canción)']]);
+  const { audio, ...old } = j; assert.ok(liveJob([old], { ...r, platform: 'facebook' })); assert.ok(liveJob([old], { ...r, audio: undefined })); // sin instalar la música, nada cambia
+});

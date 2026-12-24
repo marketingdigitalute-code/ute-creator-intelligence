@@ -77,7 +77,7 @@ function askMore(ctx, r) {
       const empty = on.find((s) => !s.value); if (empty) { empty.focus(); return toast(`Elija la cuenta de ${PLATFORMS[empty.dataset.pfacc]}.`); }
       e.target.disabled = true;
       try {
-        const keep = ['id', 'title', 'topic', 'account_id', 'platform', 'unit_id', 'format', 'planned_date', 'planned_time', 'funnel_stage', 'status', 'copy', 'script', 'objective', 'idea', 'creator_id', 'calendar', 'media'];
+        const keep = ['id', 'title', 'topic', 'account_id', 'platform', 'unit_id', 'format', 'planned_date', 'planned_time', 'funnel_stage', 'status', 'copy', 'script', 'objective', 'idea', 'creator_id', 'calendar', 'media', 'audio'];
         const { failed } = await store.savePlanMulti(Object.fromEntries(keep.filter((k) => r[k] !== undefined).map((k) => [k, r[k]])), on.map((s) => s.value));
         if (failed.length) toast('No se agregó en todas: ' + failed.join(' · '), 'err'); else toast('Agregada en las redes elegidas', 'ok');
         ok = true; m.close();

@@ -114,7 +114,7 @@ export const store = {
   async _planTry(fn) {
     for (;;) {
       try { return await fn(); } catch (e) {
-        const c = ['updated_by_name', 'sort_order', 'multi_id'].find((k) => !this._missing.has(k) && (e.message || '').includes(k));
+        const c = ['updated_by_name', 'sort_order', 'multi_id', 'audio'].find((k) => !this._missing.has(k) && (e.message || '').includes(k));
         if (!c) throw e; this._missing.add(c);
       }
     }

@@ -121,6 +121,13 @@ Instalación (una vez):
 
 En la pieza, "Lo que se publica" reúne red, cuenta, tipo, archivo, copy, día y hora, y dice qué falta según lo que pide Meta ([Instagram](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media), [Reels de Facebook](https://developers.facebook.com/documentation/video-api/guides/reels-publishing), revisado el 24 dic 2026). Título, pilar, idea, guion y objetivo son apoyo interno y nunca se envían. El interruptor **Automatizado**, al final de la pieza, muestra cuentas, copy, arte y hora; al aceptar guarda, aprueba, enciende y programa. Al apagarlo se cancela. Si todo estaba detenido y quedaban piezas en cola, el resumen avisa que también se reanudan. El reloj solo ofrece desde 5 minutos en adelante, en cualquier minuto y en hora de Ecuador.
 
+### Música en reels de Instagram: sale sola
+
+En un reel con cuenta de Instagram, "Elegir canción" busca en la música que Meta autoriza para otras apps y ARTI la manda al publicar (`audio_configuration`). No se puede elegir qué parte suena ni ver la mezcla antes. En Facebook el reel sale con el sonido del video.
+
+- **Instalar:** pegue `supabase/dashboard/auto-publish.ts` en la función `auto-publish` y ejecute `supabase/reels-music.sql` (también si vuelve a ejecutar `auto-publish.sql`).
+- Cambiar la canción de una pieza programada la detiene hasta actualizarla, igual que el copy o la hora.
+
 ### Música de Instagram o Facebook: aviso al celular
 
 La API de Meta solo describe música para reels ([Audio API](https://developers.facebook.com/documentation/instagram-platform/content-publishing/audio-api)). Para historias y posts, encienda "Con música, avisarme al celular": a la hora, ARTI avisa a quien lo encendió y al creador de la pieza. Al tocar el aviso se abre la pieza lista: comparte el arte a la red, el copy ya está copiado y la persona pone la canción y publica. Una pieza sale sola o con aviso, nunca las dos.
