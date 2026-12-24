@@ -593,7 +593,7 @@ ${esc(r.copy || '')}</textarea></label>
     const drafted = () => { const x = cur(); const all = [x, ...readMulti(f).filter((id) => id !== x.account_id).map((id) => { const a = s.accounts.find((y) => y.id === id); return { ...x, id: sib0.find((y) => y.account_id === id)?.id, account_id: id, platform: a.platform, format: formatFor(a.platform, x.format) }; })]; return all; };
     const who = () => { m.el.querySelector('#plWho').innerHTML = f.account_id.value ? whoHtml(drafted()) : '<p class="small pb-no">Elija la cuenta.</p>'; };
     who(); f.addEventListener('change', who);
-    // El reloj solo ofrece desde 2 minutos en adelante. Una pieza vieja conserva su fecha mientras no se la cambie.
+    // El reloj solo ofrece desde 5 minutos en adelante. Una pieza vieja conserva su fecha mientras no se la cambie.
     const [hh, mm] = [m.el.querySelector('#plH'), m.el.querySelector('#plM')]; const h12 = (h) => `${+h % 12 || 12} ${+h < 12 ? 'a. m.' : 'p. m.'}`;
     const times = () => {
       const t0 = firstSlot(); const kept = !isNew && f.planned_date.value === orig.planned_date; const old = kept && orig.planned_date < t0.date;

@@ -8,19 +8,18 @@ const isVid = (m) => (m.type || '').startsWith('video/');
 export const planInstant = (r) => new Date(`${r.planned_date}T${r.planned_time || '00:00'}:00-05:00`);
 
 /** Margen para programar, en minutos. ARTI revisa la cola cada minuto; al confirmar se acepta algo menos por lo que tarde la persona. */
-export const LEAD_MIN = 2;
+export const LEAD_MIN = 5;
 const EC = 5 * 36e5; const p2 = (n) => String(n).padStart(2, '0');
 /** Primer minuto que se puede elegir, en hora de Ecuador. */
 export function firstSlot(now = new Date()) {
   const d = new Date(Math.ceil((now.getTime() + LEAD_MIN * 6e4) / 6e4) * 6e4 - EC);
   return { date: d.toISOString().slice(0, 10), h: d.getUTCHours(), m: d.getUTCMinutes() };
 }
-/** Horas y minutos que ofrece el reloj para un día (y una hora): el primer minuto posible y luego de 5 en 5. Los días pasados no ofrecen nada. */
+/** Horas y minutos que ofrece el reloj para un día (y una hora): cualquier minuto desde el primero posible. Los días pasados no ofrecen nada. */
 export function slots(date, hour = null, now = new Date()) {
   const f = firstSlot(now); const day = date < f.date ? -1 : date > f.date ? 1 : 0;
   const hours = Array.from({ length: 24 }, (_, i) => i).filter((h) => day > 0 || (day === 0 && h >= f.h)).map(p2);
-  const minutes = Array.from({ length: 12 }, (_, i) => i * 5).filter((m) => day > 0 || (day === 0 && (hour === null || +hour > f.h || (+hour === f.h && m >= f.m)))).map(p2);
-  if (day === 0 && +(hour ?? f.h) === f.h && !minutes.includes(p2(f.m))) minutes.unshift(p2(f.m));
+  const minutes = Array.from({ length: 60 }, (_, i) => i).filter((m) => day > 0 || (day === 0 && (hour === null || +hour > f.h || (+hour === f.h && m >= f.m)))).map(p2);
   return { hours, minutes };
 }
 
@@ -87,7 +86,7 @@ export function checkPiece(r, acc, now = new Date()) {
   else if (['reel', 'video'].includes(r.format) && !vids.length) stop.push('Este formato necesita un video.');
   if (!r.planned_time) stop.push('Falta la hora de publicación.');
   else if (planInstant(r) < now) stop.push('La fecha y hora ya pasaron.');
-  else if (planInstant(r) - now < 3e4) stop.push(`Elija una hora desde ${LEAD_MIN} minutos en adelante.`);
+  else if (planInstant(r) - now < 2 * 6e4) stop.push(`Elija una hora desde ${LEAD_MIN} minutos en adelante.`);
   if (ig && (r.copy || '').length > 2200) stop.push('El copy supera los 2200 caracteres de Instagram.');
   if (ig && ((r.copy || '').match(/#[\p{L}\p{N}_]+/gu) || []).length > 30) stop.push('Instagram admite hasta 30 hashtags.');
   if (ig && ((r.copy || '').match(/(^|[^\p{L}\p{N}_.])@[\w.]+/gu) || []).length > 20) stop.push('Instagram admite hasta 20 menciones.');
