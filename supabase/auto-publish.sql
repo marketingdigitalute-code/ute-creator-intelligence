@@ -3,6 +3,8 @@
 -- Solo AGREGA (una columna, dos tablas y un espacio privado de archivos). Se puede ejecutar más de una vez.
 -- Queda APAGADA: nada se publica hasta que un administrador la encienda en Configuración > Integraciones API.
 --
+-- Después de este archivo ejecute siempre creators-publish.sql: reemplaza las reglas 1 y de cancelación para incluir a los creadores.
+--
 -- Reglas que impone la base, no la pantalla:
 --   1. Solo un administrador (master) autoriza, y solo piezas en estado "aprobado".
 --   2. Se autoriza una copia exacta (texto, archivos, cuenta y hora). Si la pieza cambia después, la autorización se anula.

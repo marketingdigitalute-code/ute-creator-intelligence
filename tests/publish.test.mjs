@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { bundle } from '../supabase/dashboard/build.mjs';
-import { changesSince, checkPiece, jobOf, liveJob, missingPlatforms, needList, pairAccount, staleJob, tiktokNote, tiktokState } from '../js/core/publish.js';
+import { changesSince, checkPiece, jobOf, liveJob, firstSlot, missingPlatforms, needList, pairAccount, slots, staleJob, tiktokNote, tiktokState } from '../js/core/publish.js';
 
 function fakeDb(T) {
   const from = (t) => {
@@ -120,12 +120,12 @@ test('limpieza: a los 7 días borra solo lo que ninguna otra pieza necesita', as
 
 test('avisos antes de autorizar y anulación al cambiar la pieza', () => {
   const acc = { platform: 'instagram', api_enabled: true, external_id: '1' }; const now = new Date('2026-12-23T12:00:00-05:00');
-  const r = { id: 'p', platform: 'instagram', account_id: 'a', status: 'aprobado', format: 'imagen', planned_date: '2026-12-23', planned_time: '12:01', copy: 'x', media: [{ ...jpg('a.jpg'), w: 1080, h: 1350 }] };
+  const r = { id: 'p', platform: 'instagram', account_id: 'a', status: 'aprobado', format: 'imagen', planned_date: '2026-12-23', planned_time: '12:10', copy: 'x', media: [{ ...jpg('a.jpg'), w: 1080, h: 1350 }] };
   assert.deepEqual(checkPiece(r, acc, now), { stop: [], warn: [] });
   assert.equal(checkPiece({ ...r, planned_time: '11:59' }, acc, now).stop.length, 1);
   assert.equal(checkPiece({ ...r, status: 'idea' }, acc, now).stop.length, 1); assert.equal(checkPiece({ ...r, format: 'reel' }, acc, now).stop.length, 1);
   assert.equal(checkPiece({ ...r, media: [{ ...jpg('a.jpg'), w: 1080, h: 1920 }] }, acc, now).warn.length, 1);
-  const j = { id: 'j1', plan_id: 'p', status: 'programado', approved_at: '2', caption: 'x', planned_key: '2026-12-23 12:01', format: 'imagen', account_id: 'a', media: [jpg('a.jpg')] };
+  const j = { id: 'j1', plan_id: 'p', status: 'programado', approved_at: '2', caption: 'x', planned_key: '2026-12-23 12:10', format: 'imagen', account_id: 'a', media: [jpg('a.jpg')] };
   assert.equal(liveJob([{ ...j, id: 'j0', approved_at: '1', status: 'error' }, j], r).id, 'j1'); assert.equal(liveJob([j], { ...r, copy: 'y' }), null); assert.equal(jobOf([j], 'p').id, 'j1');
 });
 
@@ -186,4 +186,14 @@ test('el copy llega a Meta tal cual, con espacios y saltos de línea', async () 
     for (const platform of ['instagram', 'facebook']) await advance({ id: 'j', platform, format: 'imagen', caption, media: [{ path: 'a.jpg', type: 'image/jpeg' }], step: {} }, c);
   } finally { globalThis.fetch = old; }
   assert.deepEqual(sent, [caption, caption]);
+});
+
+test('el reloj solo ofrece desde 10 minutos en adelante, en hora de Ecuador', () => {
+  const now = new Date('2027-01-10T21:47:00Z'); // 16:47 en Ecuador
+  assert.deepEqual(firstSlot(now), { date: '2027-01-10', h: 17, m: 0 });
+  assert.equal(slots('2027-01-10', null, now).hours[0], '17'); assert.deepEqual(slots('2027-01-09', null, now), { hours: [], minutes: [] }); assert.equal(slots('2027-01-11', '00', now).hours.length, 24);
+  const b = new Date('2027-01-10T21:32:00Z'); assert.deepEqual(slots('2027-01-10', '16', b).minutes, ['45', '50', '55']); assert.equal(slots('2027-01-10', '17', b).minutes.length, 12);
+  assert.equal(firstSlot(new Date('2027-01-11T04:55:00Z')).date, '2027-01-11'); // 23:55: ya ofrece el día siguiente
+  const r = { platform: 'instagram', format: 'imagen', status: 'aprobado', planned_date: '2027-01-10', planned_time: '16:50', copy: 'x', media: [{ path: 'a', type: 'image/jpeg' }] };
+  assert.match(checkPiece(r, { platform: 'instagram', api_enabled: true, external_id: '1' }, now).stop.join(), /10 minutos/);
 });
