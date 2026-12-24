@@ -204,15 +204,15 @@ test('el copy llega a Meta tal cual, con espacios y saltos de línea', async () 
   assert.deepEqual(sent, [caption, caption]);
 });
 
-test('el reloj ofrece desde 2 minutos en adelante, en hora de Ecuador', () => {
+test('el reloj ofrece cualquier minuto desde 5 minutos en adelante, en hora de Ecuador', () => {
   const now = new Date('2027-01-10T21:47:20Z'); // 16:47:20 en Ecuador
-  assert.deepEqual(firstSlot(now), { date: '2027-01-10', h: 16, m: 50 }); assert.deepEqual(slots('2027-01-10', '16', now).minutes, ['50', '55']);
-  const c = new Date('2027-01-10T21:49:00Z'); assert.deepEqual(slots('2027-01-10', '16', c).minutes, ['51', '55']); // el primer minuto posible y luego de 5 en 5
-  assert.equal(slots('2027-01-10', '17', c).minutes.length, 12); assert.equal(slots('2027-01-10', null, c).hours[0], '16');
+  assert.deepEqual(firstSlot(now), { date: '2027-01-10', h: 16, m: 53 }); assert.deepEqual(slots('2027-01-10', '16', now).minutes, ['53', '54', '55', '56', '57', '58', '59']);
+  assert.equal(slots('2027-01-10', '17', now).minutes.length, 60); assert.equal(slots('2027-01-10', null, now).hours[0], '16');
   assert.deepEqual(slots('2027-01-09', null, now), { hours: [], minutes: [] }); assert.equal(slots('2027-01-11', '00', now).hours.length, 24);
-  assert.deepEqual(slots('2027-01-10', '16', new Date('2027-01-10T21:58:30Z')).minutes, []); assert.equal(firstSlot(new Date('2027-01-11T04:58:30Z')).date, '2027-01-11');
-  const r = { platform: 'instagram', format: 'imagen', status: 'aprobado', planned_date: '2027-01-10', planned_time: '16:50', copy: 'x', media: [{ path: 'a', type: 'image/jpeg' }] }; const acc = { platform: 'instagram', api_enabled: true, external_id: '1' };
-  assert.deepEqual(checkPiece(r, acc, now).stop, []); assert.match(checkPiece(r, acc, new Date('2027-01-10T21:49:45Z')).stop.join(), /2 minutos/); assert.match(checkPiece(r, acc, new Date('2027-01-10T21:51:00Z')).stop.join(), /ya pasaron/);
+  assert.equal(slots('2027-01-10', null, new Date('2027-01-10T21:56:00Z')).hours[0], '17'); assert.equal(firstSlot(new Date('2027-01-11T04:56:00Z')).date, '2027-01-11');
+  const r = { platform: 'instagram', format: 'imagen', status: 'aprobado', planned_date: '2027-01-10', planned_time: '16:53', copy: 'x', media: [{ path: 'a', type: 'image/jpeg' }] }; const acc = { platform: 'instagram', api_enabled: true, external_id: '1' };
+  assert.deepEqual(checkPiece(r, acc, now).stop, []); assert.deepEqual(checkPiece(r, acc, new Date('2027-01-10T21:50:30Z')).stop, []); // lo que tarde en confirmar
+  assert.match(checkPiece(r, acc, new Date('2027-01-10T21:51:30Z')).stop.join(), /5 minutos/); assert.match(checkPiece(r, acc, new Date('2027-01-10T21:54:00Z')).stop.join(), /ya pasaron/);
 });
 
 test('calendario: una pieza se ve programada según sus cuentas', () => {
