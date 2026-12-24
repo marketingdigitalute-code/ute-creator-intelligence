@@ -121,6 +121,38 @@ export async function askAuthorize(rows, now = false, o = {}) {
   return true;
 }
 
+/** Menú rápido de una pieza en los calendarios: abrir, desprogramar o borrar. Actúa sobre la pieza en todas sus cuentas. */
+export function pieceMenu(anchor, id, { open, after }) {
+  document.querySelector('.pl-menu')?.remove();
+  const r = (store.state.content_plan || []).find((x) => x.id === id); if (!r) return;
+  const rows = siblings(store.state.content_plan, r); const jobs = () => rows.map((x) => liveJob(store.state.publish_jobs, x)).filter(Boolean); const on = jobs().filter((j) => j.status === 'programado');
+  const out = jobs().some((j) => j.status === 'publicado') || rows.some((x) => x.status === 'publicado');
+  const m = document.createElement('div'); m.className = 'pl-menu'; m.setAttribute('role', 'menu');
+  m.innerHTML = `<button type="button" role="menuitem" data-pm="open">${ICONS.file}Abrir</button>${on.length && store.canAutomate() ? `<button type="button" role="menuitem" data-pm="off">${ICONS.clockoff}Desprogramar</button>` : ''}<button type="button" role="menuitem" class="is-del" data-pm="del">${ICONS.trash}Borrar</button>`;
+  document.body.append(m); const b = anchor.getBoundingClientRect();
+  m.style.left = `${Math.max(8, Math.min(b.left, innerWidth - m.offsetWidth - 8))}px`; m.style.top = `${b.bottom + m.offsetHeight + 8 > innerHeight ? b.top - m.offsetHeight - 4 : b.bottom + 4}px`;
+  const close = () => { m.remove(); removeEventListener('pointerdown', away, true); removeEventListener('keydown', key, true); removeEventListener('scroll', moved, true); };
+  const moved = () => { if (Math.abs(anchor.getBoundingClientRect().top - b.top) > 40) close(); };
+  const away = (e) => { if (!m.contains(e.target)) close(); }; const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); anchor.focus(); } };
+  addEventListener('pointerdown', away, true); addEventListener('keydown', key, true); addEventListener('scroll', moved, true); m.querySelector('button').focus({ preventScroll: true });
+  const where = (xs) => esc(xs.map((x) => accName(x.account_id)).join(', '));
+  m.addEventListener('click', async (e) => {
+    const k = e.target.closest('[data-pm]')?.dataset.pm; if (!k) return; close();
+    if (k === 'open') { open(r); return; }
+    if (k === 'off') {
+      if (!(await confirmBox('Desprogramar', `<b>${esc(r.title)}</b> no saldrá en ${where(on)}. La pieza sigue en el calendario y puede volver a automatizarla.`, 'Desprogramar'))) return;
+      const bad = []; for (const j of on) try { await rpc('cancel_publish', { p_job: j.id }); } catch (err) { bad.push(err.message); }
+      if (bad.length) toast(bad.join(' '), 'err'); else toast('Desprogramada: no saldrá', 'ok');
+    } else {
+      if (canPublish()) await reload(); // pudo empezar a salir mientras esta pantalla estaba abierta
+      if (jobs().some((j) => ['publicando', 'revisar'].includes(j.status))) { toast('Esta pieza está saliendo en este momento. Espere a que termine.', 'err'); after(); return; }
+      if (!(await confirmBox('Borrar pieza', out ? `<b>${esc(r.title)}</b> se borra solo del calendario de ARTI. <b>La publicación sigue en la red</b>: para quitarla, bórrela en Instagram o Facebook.` : `<b>${esc(r.title)}</b> se borra del calendario en ${where(rows)}${on.length ? ' y <b>ya no saldrá</b>' : ''}. No se puede deshacer.`, 'Borrar', true))) return;
+      try { for (const x of rows) await store.deletePlan(x.id); if (canPublish()) await reload(); toast('Pieza borrada', 'ok'); } catch (err) { toast(`No se pudo borrar: ${err.message}`, 'err'); }
+    }
+    after();
+  });
+}
+
 // Vigila los cambios hechos en esta pantalla (editor, arrastre o deshacer) sobre piezas que ya estaban programadas.
 let view = null, timer = null; const touched = new Set();
 /** Se llama al mostrar Planificación. */

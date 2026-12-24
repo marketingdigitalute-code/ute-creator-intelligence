@@ -10,7 +10,7 @@ import { store } from '../core/store.js';
 import { firstSlot, needList, planInstant, scheduledOf, slots } from '../core/publish.js';
 import { byPlan, siblings, collapse, formatFor, placeInDay } from '../core/plan-order.js';
 import { enableDrag } from '../ui/dragcal.js';
-import { bindQueue, canPublish, mountPublish, whoHtml, queueHtml, updateNotice, watchPublish } from './publish.js';
+import { bindQueue, canPublish, mountPublish, pieceMenu, whoHtml, queueHtml, updateNotice, watchPublish } from './publish.js';
 import { afterSave, bindPlatforms, platformChips, automate } from './platforms.js';
 
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -170,8 +170,8 @@ function card(r, s, comp) {
   const st = STATUS[r.status] || STATUS.idea;
   const cs = (r._rows || [r]).map((x) => comp?.get(x.id)).filter(Boolean).sort((a, b) => WORST.indexOf(a.k) - WORST.indexOf(b.k)); const c = cs[0]; const cc = c && COMP[c.k];
   const sc = scheduledOf(s.publish_jobs, sib); const scT = sc && (sc.on < sc.total ? `Programada en ${sc.on} de ${sc.total} cuentas` : 'Programada: sale sola');
-  return `<button class="pl-card fmt-${esc(r.format || 'otro')} ${r.status === 'cambios' ? 'is-cambios' : ''}" data-plan="${esc(r.id)}" style="--pc:${FORMAT_COLOR[r.format] || '#999'};--sc:${st[1]}" title="${esc(`${r.title}\n${FORMATS[r.format] || ''}\n${accLines(s, { _rows: sib }).join('\n')}\n${scT || st[0]}${!sc && cc && c.k !== 'programado' ? ` · ${cc[0]}` : ''}`)}">
-    ${r.planned_time ? `<span class="pl-t">${esc(r.planned_time)}</span>` : ''}<span class="pl-f" style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}">${FORMAT_SHORT[r.format] || '·'}</span><span class="pl-n">${esc(r.title)}</span>${sc ? `<i class="pl-ok ${sc.on < sc.total ? 'is-part' : ''}" role="img" aria-label="${scT}" title="${scT}">${ICONS.clockok}</i>` : cc && cc[2] ? `<i class="pl-c" style="--cc:${cc[1]}" title="${cc[0]}">${cc[2]}</i>` : `<i class="pl-s" title="${st[0]}"></i>`}${n > 1 ? `<span class="pl-m">⧉ ${n} cuentas</span>` : ''}</button>`;
+  return `<div class="pl-wrap"><button class="pl-card fmt-${esc(r.format || 'otro')} ${r.status === 'cambios' ? 'is-cambios' : ''}" data-plan="${esc(r.id)}" style="--pc:${FORMAT_COLOR[r.format] || '#999'};--sc:${st[1]}" title="${esc(`${r.title}\n${FORMATS[r.format] || ''}\n${accLines(s, { _rows: sib }).join('\n')}\n${scT || st[0]}${!sc && cc && c.k !== 'programado' ? ` · ${cc[0]}` : ''}`)}">
+    ${r.planned_time ? `<span class="pl-t">${esc(r.planned_time)}</span>` : ''}<span class="pl-f" style="--fc:${FORMAT_COLOR[r.format] || '#9A948A'}">${FORMAT_SHORT[r.format] || '·'}</span><span class="pl-n">${esc(r.title)}</span>${sc ? `<i class="pl-ok ${sc.on < sc.total ? 'is-part' : ''}" role="img" aria-label="${scT}" title="${scT}">${ICONS.clockok}</i>` : cc && cc[2] ? `<i class="pl-c" style="--cc:${cc[1]}" title="${cc[0]}">${cc[2]}</i>` : `<i class="pl-s" title="${st[0]}"></i>`}${n > 1 ? `<span class="pl-m">⧉ ${n} cuentas</span>` : ''}</button><button type="button" class="pl-q" data-plq="${esc(r.id)}" aria-haspopup="menu" aria-label="Acciones de ${esc(r.title)}" title="Desprogramar o borrar">⋮</button></div>`;
 }
 
 const TABS = () => [...(isStaffUser() ? [['inv', 'Calendarios'], ['cal', 'Calendario'], ['cum', 'Cumplimiento']] : [['inv', 'Mis calendarios'], ['cal', 'Calendario'], ['cum', 'Mi cumplimiento']]), ...(canPublish() ? [['pub', 'Publicación']] : [])];
@@ -223,6 +223,7 @@ export const planView = {
     const monthRows = () => planned(ctx).filter((r) => r.planned_date.startsWith(L.plMonth));
     el.querySelector('#plPresent')?.addEventListener('click', () => present(ctx));
     el.querySelector('#plDoc')?.addEventListener('click', () => approvalDoc(ctx, monthRows()));
+    if (L.plOpen) { const r = (s.content_plan || []).find((x) => x.id === L.plOpen); L.plOpen = null; if (r) setTimeout(() => openEditor(ctx, r)); }
     if (L.plTab === 'cal') enableDrag(el, async (id, date, beforeId) => {
       const all = s.content_plan || []; const r = all.find((x) => x.id === id); if (!r) return;
       if (date !== r.planned_date && date < today()) { toast('Ese día ya pasó. Muévala a hoy o a una fecha futura.'); return; }
@@ -234,6 +235,7 @@ export const planView = {
     });
     el.addEventListener('click', async (e) => {
       const tb = e.target.closest('[data-pltab]'); if (tb) { L.plTab = tb.dataset.pltab; ctx.rerender(); return; }
+      const pq = e.target.closest('[data-plq]'); if (pq) { pieceMenu(pq, pq.dataset.plq, { open: (r) => openEditor(ctx, r), after: () => ctx.rerender() }); return; }
       const c = e.target.closest('[data-plan]'); if (c) { const r = (s.content_plan || []).find((x) => x.id === c.dataset.plan); if (r) openEditor(ctx, r); return; }
       const gd = e.target.closest('[data-guide]'); if (gd) { try { localStorage.setItem('uteci:plGuide', gd.dataset.guide); } catch { /* */ } ctx.rerender(); return; }
       const ga = e.target.closest('[data-gact]'); if (ga) { const a = ga.dataset.gact;
