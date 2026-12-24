@@ -9,7 +9,7 @@ import { pageHead } from './shared.js';
 import { store } from '../core/store.js';
 import { byPlan, siblings, collapse, placeInDay } from '../core/plan-order.js';
 import { enableDrag } from '../ui/dragcal.js';
-import { bindQueue, canPublish, mountPublish, queueHtml } from './publish.js';
+import { bindQueue, canPublish, mountPublish, queueHtml, updateNotice, watchPublish } from './publish.js';
 
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const pad = (n) => String(n).padStart(2, '0');
@@ -200,12 +200,12 @@ export const planView = {
     const tabs = `<div class="seg pl-tabs" role="tablist">${TABS().map(([k, l]) => `<button class="${L.plTab === k ? 'on' : ''}" data-pltab="${k}" role="tab">${l}${k === 'rev' && badge.rev ? ` <b class="pl-badge">${badge.rev}</b>` : ''}</button>`).join('')}</div>`;
     if (L.plTab === 'pub') return `${pageHead('Planificación', sub, ctx, '')}${tabs}${queueHtml()}`;
     const body = L.plTab === 'inv' ? inventoryTab(ctx, allCals) : L.plTab === 'cum' ? complianceTab(ctx, monthRows) : calendarTab(ctx, monthRows, accs);
-    return `${pageHead('Planificación', sub, ctx, acts)}${tabs}${guideHtml(ctx, all)}${filters}${body}`;
+    return `${pageHead('Planificación', sub, ctx, acts)}${tabs}${updateNotice()}${guideHtml(ctx, all)}${filters}${body}`;
   },
   after(el, ctx) {
     const L = ctx.local; const s = ctx.state;
     const shift = (k) => { const [y, m] = L.plMonth.split('-').map(Number); const d = new Date(y, m - 1 + k, 1); L.plMonth = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; ctx.rerender(); };
-    if (L.plTab === 'pub') bindQueue(el, ctx);
+    watchPublish(ctx); if (L.plTab === 'pub') bindQueue(el, ctx);
     el.querySelector('#plPrev')?.addEventListener('click', () => shift(-1));
     el.querySelector('#plNext')?.addEventListener('click', () => shift(1));
     el.querySelector('#plToday')?.addEventListener('click', () => { L.plMonth = today().slice(0, 7); ctx.rerender(); });

@@ -16,6 +16,23 @@ export function liveJob(jobs, r) {
   return j;
 }
 
+/** Autorización que se detuvo porque la pieza cambió (no la que canceló el administrador). La base guarda ese motivo. */
+export function staleJob(jobs, r) {
+  const j = jobOf(jobs, r.id); if (!j) return null;
+  return (j.status === 'cancelado' && /cambió después/.test(j.last_error || '')) || (j.status === 'programado' && !liveJob(jobs, r)) ? j : null;
+}
+/** Diferencias entre lo autorizado y la pieza de ahora: [[qué, antes, ahora]]. */
+export function changesSince(j, r, accName = (x) => x, fmtName = (x) => x) {
+  const out = [];
+  if (j.planned_key !== planKey(r)) out.push(['Fecha y hora', j.planned_key, planKey(r).trim()]);
+  if (j.account_id !== r.account_id) out.push(['Cuenta', accName(j.account_id), accName(r.account_id)]);
+  if (j.format !== r.format) out.push(['Formato', fmtName(j.format), fmtName(r.format)]);
+  if (j.caption !== (r.copy || '')) out.push(['Texto', j.caption || '(sin texto)', r.copy || '(sin texto)']);
+  const files = (m) => (m || []).map((x) => x.path).join();
+  if (files(j.media) !== files(r.media)) out.push(['Arte o video', (j.media || []).map((x) => x.name || 'archivo').join(', '), (r.media || []).map((x) => x.name || 'archivo').join(', ') || '(sin archivo)']);
+  return out;
+}
+
 /** Qué impide programar una pieza (stop) y qué podría hacer que la red la rechace (warn). */
 export function checkPiece(r, acc, now = new Date()) {
   const stop = [], warn = []; const media = r.media || [], vids = media.filter(isVid), p = acc?.platform || r.platform, ig = p === 'instagram';

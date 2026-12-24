@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { bundle } from '../supabase/dashboard/build.mjs';
-import { checkPiece, jobOf, liveJob } from '../js/core/publish.js';
+import { changesSince, checkPiece, jobOf, liveJob, staleJob } from '../js/core/publish.js';
 
 function fakeDb(T) {
   const from = (t) => {
@@ -127,4 +127,14 @@ test('avisos antes de autorizar y anulación al cambiar la pieza', () => {
   assert.equal(checkPiece({ ...r, media: [{ ...jpg('a.jpg'), w: 1080, h: 1920 }] }, acc, now).warn.length, 1);
   const j = { id: 'j1', plan_id: 'p', status: 'programado', approved_at: '2', caption: 'x', planned_key: '2026-12-23 12:01', format: 'imagen', account_id: 'a', media: [jpg('a.jpg')] };
   assert.equal(liveJob([{ ...j, id: 'j0', approved_at: '1', status: 'error' }, j], r).id, 'j1'); assert.equal(liveJob([j], { ...r, copy: 'y' }), null); assert.equal(jobOf([j], 'p').id, 'j1');
+});
+
+test('pieza programada que cambia: se reconoce y se explica qué cambió', () => {
+  const j = { id: 'j', plan_id: 'p', status: 'programado', approved_at: '1', caption: 'x', planned_key: '2027-01-10 18:00', format: 'imagen', account_id: 'a', media: [jpg('a.jpg')] };
+  const r = { id: 'p', planned_date: '2027-01-10', planned_time: '18:00', copy: 'x', format: 'imagen', account_id: 'a', media: [jpg('a.jpg')] };
+  assert.equal(staleJob([j], r), null); assert.deepEqual(changesSince(j, r), []);
+  const moved = { ...r, planned_date: '2027-01-12', copy: 'y' };
+  assert.equal(staleJob([j], moved), j); assert.deepEqual(changesSince(j, moved), [['Fecha y hora', '2027-01-10 18:00', '2027-01-12 18:00'], ['Texto', 'x', 'y']]);
+  assert.ok(staleJob([{ ...j, status: 'cancelado', last_error: 'La pieza cambió después de autorizarla' }], r), 'también si se deshizo el cambio: la base ya la detuvo');
+  assert.equal(staleJob([{ ...j, status: 'cancelado', last_error: 'Cancelada por el administrador' }], moved), null);
 });

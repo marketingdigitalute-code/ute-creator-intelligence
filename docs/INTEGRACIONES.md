@@ -104,7 +104,8 @@ Publica a su hora las piezas de Planificación que un administrador autorizó. T
 
 Cómo protege las cuentas:
 - Solo un **administrador** autoriza, y solo piezas en estado "Aprobado". Un analista o un creador no puede, aunque manipule la app.
-- Se autoriza una copia exacta. Si cambian el texto, el archivo, la cuenta, el formato o la hora, la autorización se anula.
+- Se autoriza una copia exacta. Si cambian el texto, el archivo, la cuenta, el formato o la hora, se detiene. Si el cambio lo hace un administrador, ARTI le pregunta en el momento si quiere actualizarla, con el antes y el ahora; si lo hace un creador, el administrador ve el aviso en Planificación.
+- ARTI guarda la cola: hasta la hora de salida la pieza no existe en Meta Business Suite, así que nadie puede cambiarla allí. Lo programado directamente en Business Suite no se ve en ARTI.
 - Si la red no confirma si algo salió, no se repite: queda en "Revisar en la red" para que una persona lo mire.
 - Si el sistema estuvo caído y pasaron más de 30 minutos de la hora, no se publica tarde: se avisa.
 - Se instala apagada. **Apagar** en Configuración detiene todo lo que aún no empezó a salir.
