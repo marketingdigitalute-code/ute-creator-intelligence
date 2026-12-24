@@ -13,6 +13,7 @@ import { alertBell, alertBanner, openAlerts } from './views/alerts.js';
 import { planBadge } from './views/plan.js';
 import { pendingCount } from './views/comments.js';
 import { watchVersion } from './core/fresh.js';
+import { canRemind, initAvisos, openReady, openSetup } from './views/aviso.js';
 
 const ARTI = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><line x1="28" y1="5" x2="28" y2="12" stroke="#F28B30" stroke-width="2.5" stroke-linecap="round"/><circle cx="28" cy="5" r="3.2" fill="#F28B30"/><rect x="5" y="25" width="5" height="11" rx="2.5" fill="#F28B30"/><rect x="46" y="25" width="5" height="11" rx="2.5" fill="#F28B30"/><rect x="8" y="12" width="40" height="34" rx="14" fill="#1C4FC4"/><rect x="13" y="17" width="30" height="24" rx="10" fill="#EAF2FF"/><circle cx="22" cy="27" r="3.6" fill="#0E2F86"/><circle cx="34" cy="27" r="3.6" fill="#0E2F86"/><circle cx="23.2" cy="25.8" r="1.2" fill="#fff"/><circle cx="35.2" cy="25.8" r="1.2" fill="#fff"/><circle cx="17.5" cy="33" r="2.4" fill="#FF9EC4" opacity=".85"/><circle cx="38.5" cy="33" r="2.4" fill="#FF9EC4" opacity=".85"/><path d="M23 33.5q5 4.5 10 0" fill="none" stroke="#0E2F86" stroke-width="2.2" stroke-linecap="round"/><line x1="52" y1="53" x2="60" y2="61" stroke="#F28B30" stroke-width="5" stroke-linecap="round"/><circle cx="46" cy="47" r="9.5" fill="#BFE3FF" fill-opacity=".75" stroke="#0E2F86" stroke-width="3.5"/><path d="M41.5 44.5a5 5 0 0 1 4-3" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>`;
 const app = { filters: { preset: 'mes_actual', platform: 'all', unit: 'all', creator: 'all', format: 'all', funnel: 'all', custom: null }, enrichedCache: null, view: 'dashboard', local: {}, filtersOpen: false };
@@ -67,8 +68,8 @@ function renderTop() {
   $('#crumb').innerHTML = (navFor(store.user.role).flatMap((g) => g.items).find((i) => i.id === app.view)?.label) || '';
   $('#sidefoot').innerHTML = `<div><b>${esc(store.user.name)}</b> · ${store.user.role === 'admin' ? 'Administrador' : store.user.role === 'creador' ? 'Creador' : 'Analista'}</div>
     <div style="margin-top:4px">${store.mode === 'supabase' ? 'Conectado a Supabase' : store.persistent ? 'Modo local · datos en este navegador' : 'Modo local sin almacenamiento: los datos se perderán al cerrar'}</div>
-    ${store.mode === 'supabase' ? '<button class="btn sm" id="logout" style="margin-top:8px">Cerrar sesión</button>' : ''}`;
-  $('#logout')?.addEventListener('click', signOut);
+    ${canRemind() ? `<button class="btn sm" id="avSet" style="margin-top:8px">${ICONS.bell} Avisos al celular</button> ` : ''}${store.mode === 'supabase' ? '<button class="btn sm" id="logout" style="margin-top:8px">Cerrar sesión</button>' : ''}`;
+  $('#logout')?.addEventListener('click', signOut); $('#avSet')?.addEventListener('click', openSetup);
 }
 
 // ---------- Filtros contextuales ----------
@@ -127,7 +128,9 @@ function filterBar(el, ctx) {
 function go(view) { location.hash = view; }
 function render() {
   const id = (location.hash || '#inicio').slice(1);
-  const rid = REDIRECT[id] || id; app.view = VIEWS[rid] ? rid : 'dashboard';
+  const piece = id.startsWith('listo/') ? id.slice(6) : null; // toque de un aviso al celular
+  if (piece) { history.replaceState(null, '', '#planificacion'); setTimeout(() => openReady(piece, render)); }
+  const rid = piece ? 'planificacion' : REDIRECT[id] || id; app.view = VIEWS[rid] ? rid : 'dashboard';
   if (store.user.role === 'creador' && !CREATOR_VIEWS.has(app.view)) app.view = 'dashboard';
   destroyCharts();
   renderTop();
@@ -297,6 +300,7 @@ async function boot() {
   try { await store.load(); } catch (e) {
     document.body.innerHTML = `<div class="login"><div class="card" style="max-width:520px"><h2>No se pudo cargar la información</h2><p>${esc(e.message)}</p><p class="small muted">Revise la URL y la clave pública en js/config.js y que el esquema SQL esté creado.</p></div></div>`; return;
   }
+  await initAvisos().catch(() => {});
   const saved = await store.getMeta('filters'); if (saved) Object.assign(app.filters, saved);
   app.filters.format ??= 'all'; app.filters.funnel ??= 'all';
   shell();

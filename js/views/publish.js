@@ -4,6 +4,7 @@ import { PLATFORMS, FORMATS } from '../core/analytics.js';
 import { store } from '../core/store.js';
 import { siblings } from '../core/plan-order.js';
 import { JOB, NEEDS, changesSince, checkPiece, isAuto, jobOf, liveJob, needList, planInstant, planKey, staleJob } from '../core/publish.js';
+import { openReady, reloadReminders, remindedOf, reminderOf, setReminder } from './aviso.js';
 import { bindTiktok, readyHtml, bindReady, tiktokLine, tiktokNotice } from './platforms.js';
 
 const BUCKET = 'plan-media';
@@ -16,6 +17,7 @@ export const accName = (id) => { const a = accOf(id); return a ? `${PLATFORMS[a.
 const chip = (j) => `<span class="pl-st" style="--sc:${JOB[j.status][1]}">${JOB[j.status][0]}</span>`;
 const safeUrl = (u) => (/^https:\/\//.test(u || '') ? u : '');
 
+export const refreshJobs = () => reload();
 async function reload() {
   for (const c of ['publish_jobs', 'publish_settings']) { const { data, error } = await store.supabase.from(c).select('*').limit(1000).order(c === 'publish_jobs' ? 'approved_at' : 'id', { ascending: false }); if (!error) store.state[c] = data; }
 }
@@ -73,7 +75,9 @@ export async function mountPublish(host, o) {
     const lines = rows.map(line).join('');
     art.innerHTML = `${r.media.length ? `<div class="pb-ms ${r.media.length === 1 ? 'is-one' : ''}">${mediaHtml(r.media, url, !running)}</div>` : ''}
       ${running ? '' : `<label class="pb-drop ${busy ? 'is-busy' : ''} ${r.media.length ? 'is-mini' : ''}">${r.media.length ? '' : ICONS.upload}<b>${busy || (one() ? 'Cambiar archivo' : r.media.length ? '+ Otro archivo' : 'Suba el arte o video')}</b>${r.media.length && !busy ? '' : `<span>${esc(NEEDS[o.now().format] || '')}</span>`}<input type="file" accept="image/*,video/mp4,video/quicktime" multiple hidden ${busy ? 'disabled' : ''}></label>`}`;
-    host.innerHTML = `<div class="pb ${live.length ? 'is-on' : ''}"><label class="sw"><input type="checkbox" role="switch" id="pbSw" ${live.length || done ? 'checked' : ''} ${o.turnOn && !running ? '' : 'disabled'}><i></i><span><b>Automatizado</b><small>${done ? 'Ya se publicó' : running ? 'Publicando' : live.length ? `Encendido · sale el ${ecTime(live[0].scheduled_at)}` : o.turnOn ? 'Apagado' : 'Pida el permiso al administrador'}</small></span></label>
+    const av = remindedOf(rows); const avText = (xs) => { const g = reminderOf(xs[0].id); return g.sent_key === planKey(xs[0]) ? (g.devices ? `Avisado el ${ecTime(g.sent_at)} · falta publicarla` : g.last_error || 'Enviando el aviso') : `Encendido · avisa el ${ecTime(planInstant(xs[0]))}`; };
+    host.innerHTML = `<div class="pb ${live.length || av.length ? 'is-on' : ''}"><label class="sw"><input type="checkbox" role="switch" id="pbSw" ${live.length || done ? 'checked' : ''} ${o.turnOn && !running ? '' : 'disabled'}><i></i><span><b>Automatizado</b><small>${done ? 'Ya se publicó' : running ? 'Publicando' : live.length ? `Encendido · sale el ${ecTime(live[0].scheduled_at)}` : o.turnOn ? 'Apagado' : 'Pida el permiso al administrador'}</small></span></label>
+      ${o.remind || av.length ? `<label class="sw"><input type="checkbox" role="switch" id="pbAv" ${av.length ? 'checked' : ''} ${o.remind && !running ? '' : 'disabled'}><i></i><span><b>Con música, avisarme al celular</b><small>${av.length ? avText(av) : 'Usted elige la canción y publica desde su celular'}</small></span></label>${av.length ? '<button type="button" class="btn sm" id="pbReady">Ver cómo queda lista</button>' : ''}` : ''}
       <ul class="pb-need"></ul>${lines ? `<ul class="pb-l">${lines}</ul>` : ''}</div>`;
     const sw = host.querySelector('#pbSw'); sw.addEventListener('input', (e) => e.stopPropagation());
     sw.addEventListener('change', async (e) => {
@@ -81,6 +85,9 @@ export async function mountPublish(host, o) {
       if (on) { host.dataset.tried = '1'; await o.turnOn(); } else { try { for (const j of live) await rpc('cancel_publish', { p_job: j.id }); toast('Automatización apagada: no saldrá', 'ok'); } catch (err) { toast(err.message, 'err'); } }
       if (host.isConnected) draw();
     });
+    const avSw = host.querySelector('#pbAv'); avSw?.addEventListener('input', (e) => e.stopPropagation());
+    avSw?.addEventListener('change', async (e) => { e.stopPropagation(); const on = avSw.checked; avSw.checked = !on; avSw.disabled = true; await o.remind(on, av); if (host.isConnected) draw(); });
+    host.querySelector('#pbReady')?.addEventListener('click', () => openReady(av[0].id, () => draw()));
     need();
     const drop = art.querySelector('.pb-drop'); const add = async (files) => {
       if (!files.length || r._busy) return; o.touch(); const swap = files.length === 1 && one();
@@ -96,7 +103,7 @@ export async function mountPublish(host, o) {
     bindJobActs(host, draw);
   };
   for (const ev of ['input', 'change']) o.form.addEventListener(ev, () => setTimeout(need)); // después de que el editor anote que hay cambios
-  await draw(); await reload(); if (host.isConnected && !r._busy) draw();
+  await draw(); await Promise.all([reload(), reloadReminders()]); if (host.isConnected && !r._busy) draw();
 }
 
 /** Cuentas en grande: a quién pertenece el post. */
@@ -117,6 +124,7 @@ export async function askAuthorize(rows, now = false, o = {}) {
   const bad = [];
   try { if (o.save) { rows = await o.save(); if (!rows) return false; } if (!isOn()) await rpc('set_publishing', { p_on: true }); } catch (e) { toast(`No se pudo programar: ${e.message}`, 'err'); return false; }
   for (const r of rows) try { await rpc('authorize_publish', { p_plan: r.id, p_caption: r.copy || '', p_media: r.media || [], p_key: planKey(r), p_now: now }); store.state.content_plan = store.state.content_plan.map((c) => (c.id === r.id ? { ...c, status: 'aprobado' } : c)); } catch (e) { bad.push(`${accName(r.account_id)}: ${e.message}`); }
+  await reloadReminders(); // si tenía aviso al celular, la base lo quitó: sale sola
   if (bad.length) toast(bad.join(' · '), 'err'); else toast(now ? 'En cola: sale en los próximos minutos' : old ? 'Publicación actualizada' : `Automatizada: sale el ${ecTime(planInstant(x))}`, 'ok');
   return true;
 }
@@ -125,10 +133,10 @@ export async function askAuthorize(rows, now = false, o = {}) {
 export function pieceMenu(anchor, id, { open, after }) {
   document.querySelector('.pl-menu')?.remove();
   const r = (store.state.content_plan || []).find((x) => x.id === id); if (!r) return;
-  const rows = siblings(store.state.content_plan, r); const jobs = () => rows.map((x) => liveJob(store.state.publish_jobs, x)).filter(Boolean); const on = jobs().filter((j) => j.status === 'programado');
+  const rows = siblings(store.state.content_plan, r); const jobs = () => rows.map((x) => liveJob(store.state.publish_jobs, x)).filter(Boolean); const on = jobs().filter((j) => j.status === 'programado'); const av = remindedOf(rows);
   const out = jobs().some((j) => j.status === 'publicado') || rows.some((x) => x.status === 'publicado');
   const m = document.createElement('div'); m.className = 'pl-menu'; m.setAttribute('role', 'menu');
-  m.innerHTML = `<button type="button" role="menuitem" data-pm="open">${ICONS.file}Abrir</button>${on.length && store.canAutomate() ? `<button type="button" role="menuitem" data-pm="off">${ICONS.clockoff}Desprogramar</button>` : ''}<button type="button" role="menuitem" class="is-del" data-pm="del">${ICONS.trash}Borrar</button>`;
+  m.innerHTML = `<button type="button" role="menuitem" data-pm="open">${ICONS.file}Abrir</button>${av.length ? `<button type="button" role="menuitem" data-pm="ready">${ICONS.bell}Publicar con música</button>` : ''}${(on.length || av.length) && store.canAutomate() ? `<button type="button" role="menuitem" data-pm="off">${ICONS.clockoff}Desprogramar</button>` : ''}<button type="button" role="menuitem" class="is-del" data-pm="del">${ICONS.trash}Borrar</button>`;
   document.body.append(m); const b = anchor.getBoundingClientRect();
   m.style.left = `${Math.max(8, Math.min(b.left, innerWidth - m.offsetWidth - 8))}px`; m.style.top = `${b.bottom + m.offsetHeight + 8 > innerHeight ? b.top - m.offsetHeight - 4 : b.bottom + 4}px`;
   const close = () => { m.remove(); removeEventListener('pointerdown', away, true); removeEventListener('keydown', key, true); removeEventListener('scroll', moved, true); };
@@ -139,9 +147,11 @@ export function pieceMenu(anchor, id, { open, after }) {
   m.addEventListener('click', async (e) => {
     const k = e.target.closest('[data-pm]')?.dataset.pm; if (!k) return; close();
     if (k === 'open') { open(r); return; }
+    if (k === 'ready') { openReady(av[0].id, after); return; }
     if (k === 'off') {
-      if (!(await confirmBox('Desprogramar', `<b>${esc(r.title)}</b> no saldrá en ${where(on)}. La pieza sigue en el calendario y puede volver a automatizarla.`, 'Desprogramar'))) return;
+      if (!(await confirmBox('Desprogramar', `<b>${esc(r.title)}</b> no saldrá en ${where(on.length ? on : av)}. La pieza sigue en el calendario y puede volver a automatizarla.`, 'Desprogramar'))) return;
       const bad = []; for (const j of on) try { await rpc('cancel_publish', { p_job: j.id }); } catch (err) { bad.push(err.message); }
+      if (av.length && !(await setReminder(av, false))) return after();
       if (bad.length) toast(bad.join(' '), 'err'); else toast('Desprogramada: no saldrá', 'ok');
     } else {
       if (canPublish()) await reload(); // pudo empezar a salir mientras esta pantalla estaba abierta
