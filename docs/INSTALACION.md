@@ -23,6 +23,8 @@ Sin Supabase la plataforma funciona en "modo local": los datos quedan solo en el
    ```
 3. Authentication > Providers: desactive el registro abierto ("Allow new users to sign up") para que solo los administradores creen cuentas.
 
+**Cambiar la clave de un creador o analista:** Configuración > Usuarios > **Cambiar clave**. La persona crea la suya al entrar. Requiere desplegar la función `user-admin` (`supabase/functions/user-admin/index.ts`) sin "Verify JWT". Se hizo así porque el filtro de correo de Microsoft de la UTE abre los enlaces de "Olvidé mi clave" antes que la persona y los deja vencidos.
+
 ## 4. Conectar la aplicación
 
 1. En Supabase pulse **Connect** (arriba) o vaya a **Settings > API Keys**.
