@@ -9,6 +9,8 @@ import { buildDemo } from './core/demo.js';
 import { ICONS, esc, $, $$, initTooltips, modal, toast, animateCounts } from './ui/components.js';
 import { destroyCharts, mountSparks } from './ui/charts.js';
 import { VIEWS, NAV, navFor, CREATOR_VIEWS, REDIRECT } from './views/index.js';
+import { mountQuestions } from './views/ask.js';
+import { monthCounts, monthTitle } from './core/query.js';
 import { alertBell, alertBanner, openAlerts } from './views/alerts.js';
 import { planBadge } from './views/plan.js';
 import { pendingCount } from './views/comments.js';
@@ -100,7 +102,7 @@ function filterBar(el, ctx) {
   if (has('funnel')) parts.push(sel('funnel', 'Embudo', [...stages.map((k) => [k, FUNNEL[k]]), ['none', 'Sin etapa']], 'Todas las etapas'));
   const active = ['platform', 'format', 'unit', 'creator', 'funnel'].filter((k) => has(k) && f[k] !== 'all');
   const lbl = { platform: (v) => PLATFORMS[v], format: (v) => FORMATS_PL[v], unit: (v) => s.units.find((u) => u.id === v)?.name, creator: (v) => (v === 'none' ? 'Sin creador' : s.creators.find((c) => c.id === v)?.name), funnel: (v) => (v === 'none' ? 'Sin etapa' : FUNNEL[v]) };
-  const period = has('period') ? `<div class="fsel"><label>Periodo</label><select data-f="preset">${PRESETS.map(([k, l]) => `<option value="${k}" ${f.preset === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+  const period = has('period') ? `<div class="fsel"><label>Periodo</label><select data-f="preset">${PRESETS.map(([k, l]) => `<option value="${k}" ${f.preset === k ? 'selected' : ''}>${l}</option>`).join('')}<optgroup label="Un mes">${[...new Set([...monthCounts(ctx.enriched).keys(), ...(f.preset.startsWith('mes:') ? [f.preset.slice(4)] : [])])].map((k) => `<option value="mes:${k}" ${f.preset === `mes:${k}` ? 'selected' : ''}>${monthTitle(k)}</option>`).join('')}</optgroup></select></div>
     ${f.preset === 'custom' ? `<div class="fsel"><label>Desde</label><input type="date" id="fFrom" value="${ctx.p.from}"></div><div class="fsel"><label>Hasta</label><input type="date" id="fTo" value="${ctx.p.to}"></div>` : ''}
     <span class="fb-range">${fmtDate(ctx.p.from)} – ${fmtDate(ctx.p.to)} <span class="muted">vs ${fmtDate(ctx.prev.from)} – ${fmtDate(ctx.prev.to)}</span></span>` : '';
   const more = parts.filter(Boolean);
@@ -150,6 +152,7 @@ function render() {
     VIEWS[app.view].after?.(el, ctx);
     declutter(el);
     filterBar(el, ctx);
+    if (app.view === 'dashboard') mountQuestions(el, ctx);
     mountSparks(el); animateCounts(el);
   } catch (e) {
     console.error(e);

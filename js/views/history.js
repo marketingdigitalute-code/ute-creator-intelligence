@@ -17,7 +17,7 @@ const ROWS = [
 export const compare = {
   render(ctx) {
     ctx.local.cmpMode ??= 'prev';
-    const modeTabs = tabs('cmode', [['prev', 'Periodo anterior'], ['yoy', 'Año anterior'], ['custom', 'Dos periodos'], ['posts', 'Post vs post']], ctx.local.cmpMode);
+    const modeTabs = tabs('cmode', [['prev', 'Periodo anterior'], ['yoy', 'Año anterior'], ['custom', 'Dos periodos'], ['posts', 'Post vs post'], ['accs', 'Cuenta vs cuenta']], ctx.local.cmpMode);
     if (ctx.local.cmpMode === 'posts') {
       const pa = ctx.enriched.find((x) => x.id === ctx.local.postA), pb = ctx.enriched.find((x) => x.id === ctx.local.postB);
       const slot = (k, x) => `<button class="btn ${x ? '' : 'primary'}" data-pickslot="${k}">${x ? `${k}: ${esc(x.title.slice(0, 40))}${x.title.length > 40 ? '…' : ''}` : `Elegir publicación ${k}`}</button>`;
@@ -40,7 +40,7 @@ export const compare = {
       ${section('Por plataforma', '', `<div class="card"><div class="chart"><canvas id="abPlat"></canvas></div></div>`)}`;
   },
   after(el, ctx) {
-    bindTabs(el, 'cmode', (t) => { ctx.local.cmpMode = t; if (t === 'custom' && !ctx.local.pA) { ctx.local.pA = ctx.p; ctx.local.pB = previousPeriod(ctx.p); } ctx.rerender(); });
+    bindTabs(el, 'cmode', (t) => { if (t === 'accs') { ctx.go('consulta'); return; } ctx.local.cmpMode = t; if (t === 'custom' && !ctx.local.pA) { ctx.local.pA = ctx.p; ctx.local.pB = previousPeriod(ctx.p); } ctx.rerender(); });
     if (ctx.local.cmpMode === 'posts') {
       el.addEventListener('click', async (e) => {
         const b = e.target.closest('[data-pickslot]'); if (!b) return;
