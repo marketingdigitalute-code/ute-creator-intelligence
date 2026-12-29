@@ -33,7 +33,7 @@ export const settings = {
         ${store.mode === 'local' ? `<div class="grid g2" style="margin-top:10px"><div class="field"><label for="lun">Nombre de usuario (modo local)</label><input class="input" id="lun" value="${esc(store.user.name)}"></div><div class="field"><label for="lur">Rol</label><select class="input" id="lur"><option value="admin" ${store.user.role === 'admin' ? 'selected' : ''}>Administrador</option><option value="analista" ${store.user.role === 'analista' ? 'selected' : ''}>Analista</option></select><span class="hint">En modo local el rol solo simula permisos. La seguridad real la da Supabase.</span></div></div><button class="btn sm" id="saveLu">Guardar</button>` : ''}</div>
         <div class="card" style="margin-top:14px"><h3>Umbrales de las conclusiones automáticas</h3><p class="small">Mínimo por grupo: <b>${CONFIG.insights.minGroupN}</b> publicaciones · mínimo del periodo: <b>${CONFIG.insights.minTotalN}</b> · diferencia mínima: <b>${CONFIG.insights.minLiftPct} %</b>. Se ajustan en js/config.js.</p></div>`;
     }
-    if (t === 'usuarios') body = `<div class="card"><h3>Quién puede automatizar</h3><p class="small muted">Lo que enciendan sale al público sin otra revisión. Cada creador, solo en sus cuentas.</p><div id="usrL" class="small muted">Cargando…</div></div>`;
+    if (t === 'usuarios') body = `<div class="card"><h3>Usuarios</h3><p class="small muted">El interruptor permite automatizar: lo que enciendan sale al público sin otra revisión. Cada creador, solo en sus cuentas.</p><div id="usrL" class="small muted">Cargando…</div></div>`;
     if (t === 'integraciones') {
       const runs = [...s.sync_runs].sort((a, b) => (a.started_at < b.started_at ? 1 : -1)).slice(0, 10);
       body = `<div class="banner binfo">${ICONS.plug}<div><b>Estado real de las integraciones.</b> Los conectores de Meta Graph API y TikTok API for Business están programados como funciones de servidor (Supabase Edge Functions). Funcionan solo cuando: 1) Supabase está configurado, 2) las funciones están desplegadas y 3) los tokens están guardados como secretos del servidor. Nunca se guardan tokens en este navegador.</div></div>
@@ -55,7 +55,8 @@ export const settings = {
       const { data, error } = await store.supabase.from('profiles').select('*').order('full_name'); if (error || !ul.isConnected) { if (error) ul.textContent = error.message; return; }
       if (data.some((u) => !('can_publish' in u))) { ul.textContent = 'Falta ejecutar supabase/creators-publish.sql.'; return; }
       ul.innerHTML = data.map((u) => { const adm = u.role === 'admin'; const accs = ctx.state.accounts.filter((a) => (ctx.state.creator_accounts || []).some((x) => x.creator_id === u.creator_id && x.account_id === a.id)).map((a) => a.handle);
-        return `<label class="sw usr"><input type="checkbox" role="switch" data-usr="${esc(u.id)}" ${adm || u.can_publish ? 'checked' : ''} ${adm ? 'disabled' : ''}><i></i><span><b>${esc(u.full_name || 'Sin nombre')}</b><small>${adm ? 'Administrador' : u.role === 'creador' ? `Creador · ${accs.length ? esc(accs.join(', ')) : '<span class="pb-no">sin cuentas asignadas</span>'}` : 'Analista · todas las cuentas'}</small></span></label>`; }).join('');
+        return `<label class="sw usr"><input type="checkbox" role="switch" data-usr="${esc(u.id)}" ${adm || u.can_publish ? 'checked' : ''} ${adm ? 'disabled' : ''}><i></i><span><b>${esc(u.full_name || 'Sin nombre')}</b><small>${adm ? 'Administrador' : u.role === 'creador' ? `Creador · ${accs.length ? esc(accs.join(', ')) : '<span class="pb-no">sin cuentas asignadas</span>'}` : 'Analista · todas las cuentas'}</small></span></label>${adm ? '' : `<button class="btn sm" type="button" style="margin:0 0 12px 72px" data-pw="${esc(u.id)}">Cambiar clave</button>`}`; }).join('');
+      ul.querySelectorAll('[data-pw]').forEach((b) => b.addEventListener('click', () => passwordForm(data.find((u) => u.id === b.dataset.pw))));
       ul.querySelectorAll('[data-usr]').forEach((c) => c.addEventListener('change', async () => {
         c.disabled = true; const { data: ok, error: e } = await store.supabase.from('profiles').update({ can_publish: c.checked }).eq('id', c.dataset.usr).select('id');
         if (e || !ok?.length) { c.checked = !c.checked; toast(e?.message || 'No se pudo guardar.', 'err'); } else toast(c.checked ? 'Ya puede automatizar' : 'Ya no puede automatizar', 'ok'); c.disabled = false; }));
@@ -98,6 +99,27 @@ function unitForm(u, ctx) {
   m.el.querySelector('#uf').onsubmit = async (e) => {
     e.preventDefault(); const name = m.el.querySelector('#un').value.trim(), type = m.el.querySelector('#ut').value;
     try { if (u) await store.update('units', u.id, { name, type }); else await store.insert('units', [{ id: uid('u'), name, type, parent_id: null, active: true, source: 'manual' }]); m.close(); toast('Unidad guardada.', 'ok'); ctx.rerender(); } catch (err) { toast(err.message, 'err'); }
+  };
+}
+/** Clave temporal puesta por un administrador (función user-admin). La persona crea la suya al entrar. */
+function passwordForm(u) {
+  const m = modal(`<div class="modal-head"><h2>Cambiar clave</h2><button class="btn ghost" data-close>${ICONS.x}</button></div>
+    <form class="form" id="pwf"><p class="small muted">${esc(u.full_name || 'Usuario')}: la clave anterior deja de servir. Al entrar con esta, ARTI le pedirá crear una propia. No se envía ningún correo.</p>
+    <div class="field"><label for="pw1">Clave temporal (mínimo 8 caracteres)</label><input class="input" id="pw1" type="password" autocomplete="new-password" minlength="8" required></div>
+    <div class="field"><label for="pw2">Repita la clave</label><input class="input" id="pw2" type="password" autocomplete="new-password" minlength="8" required></div>
+    <label class="check"><input type="checkbox" id="pws"> Mostrar clave</label>
+    <div class="row" style="justify-content:flex-end"><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary" type="submit">Guardar clave</button></div></form>`);
+  const q = (x) => m.el.querySelector(x);
+  q('#pws').onchange = (e) => { q('#pw1').type = q('#pw2').type = e.target.checked ? 'text' : 'password'; };
+  q('#pwf').onsubmit = async (e) => {
+    e.preventDefault(); if (q('#pw1').value !== q('#pw2').value) return toast('Las claves no coinciden.', 'err');
+    const b = q('#pwf [type=submit]'); b.disabled = true;
+    try {
+      const { data, error } = await store.supabase.functions.invoke('user-admin', { body: { user_id: u.id, password: q('#pw1').value } });
+      const msg = error ? (await error.context?.json?.().catch(() => null))?.error || error.message : data?.error;
+      if (msg) throw new Error(msg);
+      m.close(); toast('Clave cambiada. Entréguesela por un canal privado.', 'ok');
+    } catch (err) { toast(err.message, 'err'); b.disabled = false; }
   };
 }
 function creatorForm(ctx) {
