@@ -4,7 +4,7 @@ Los conectores son funciones de servidor (Supabase Edge Functions). Cada día gu
 
 > Seguridad: los tokens se guardan como **secretos de Supabase** o en la tabla `integration_credentials`, que ningún usuario puede leer. Nunca los pegue en un chat, en un correo, en `js/config.js` ni en el navegador.
 
-> Estado (9 dic 2026): probado contra la API real de Meta v27.0 desde el Explorador con 9 páginas y 8 cuentas de Instagram de la UTE: seguidores diarios, ganados/perdidos y métricas por publicación de Instagram funcionan. Las publicaciones de Facebook requieren `pages_read_user_content`. TikTok aún no se ha probado con credenciales reales.
+> Estado (9 dic 2026): probado contra la API real de Meta v27.0 desde el Explorador con 9 páginas y 8 cuentas de Instagram de la UTE: seguidores diarios, ganados/perdidos y métricas por publicación de Instagram funcionan. Las publicaciones de Facebook requieren `pages_read_user_content`. El estado de TikTok está en su sección.
 
 ## Preparación común
 
@@ -55,7 +55,7 @@ Trae cada día lo que se publicó en cada cuenta de TikTok, con sus métricas. S
 
 Empiece por la rápida y pida la completa en paralelo. TikTok describe el Sandbox como un entorno de pruebas: puede cambiar sus reglas, así que no conviene quedarse solo con él.
 
-> Estado (23 dic 2026): probado con respuestas simuladas, no con claves reales. Los pasos de la vía rápida salen de la documentación oficial (developers.tiktok.com/doc/add-a-sandbox, login-kit-web, tiktok-api-v2-video-list); los de la completa, sobre todo de guías de terceros.
+> Estado (30 dic 2026): la vía rápida funciona con 7 cuentas reales (156 publicaciones en la primera carga, sin duplicados en la segunda) y corre cada día a las 06:15 de Ecuador. La vía completa no se ha probado con claves reales. Los pasos de la vía rápida salen de la documentación oficial (developers.tiktok.com/doc/add-a-sandbox, login-kit-web, tiktok-api-v2-video-list); los de la completa, sobre todo de guías de terceros.
 
 ### Vía rápida
 

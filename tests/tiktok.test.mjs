@@ -80,7 +80,8 @@ test('sincronizar: publicaciones de cada cuenta con su token, sin duplicar lo im
   assert.deepEqual(T.account_snapshots.filter((x) => x.account_id === 'a1').map((x) => [x.followers, x.gained, x.lost]), [[100, 5, 2]]);
   assert.equal(T.audiences.find((x) => x.dimension === 'ciudad').value_pct, 25);
   assert.equal(T.integration_credentials[1].refresh_token, 'r2b');
-  await h(cron()); assert.equal(T.posts.length, 4); assert.equal(T.post_metrics.length, 4);
+  const again = await (await h(cron())).json(); assert.equal(T.posts.length, 4); assert.equal(T.post_metrics.length, 4);
+  assert.ok(log.thumbs > 0); assert.equal(again.thumbs, 0, 'las portadas ya guardadas no gastan el cupo de la corrida');
 });
 
 test('si una cuenta falla, las demás se sincronizan y el error queda registrado', async () => {

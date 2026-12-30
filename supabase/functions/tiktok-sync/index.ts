@@ -72,7 +72,7 @@ async function syncAccount(db: any, acc: any, today: string, log: any, late: () 
       const ids = new Map((rows || []).map((p: any) => [p.dedupe_key, p.id]));
       const idOf = (v: any) => (imported.get(String(v.item_id)) || ids.get(`tiktok|${v.item_id}`)) as string;
       await upsertToday(db, 'post_metrics', keep.filter((x: any) => idOf(x.v)).map((x: any) => mapMetrics(idOf(x.v), today, x.v)), 'post_id,captured_at,source');
-      for (const { v } of keep) { if (log.thumbs >= THUMBS_PER_RUN || late()) break; await persistThumb(db, `tiktok|${v.item_id}`, v.thumbnail_url); log.thumbs++; }
+      for (const { v } of keep) { if (log.thumbs >= THUMBS_PER_RUN || late()) break; if (await persistThumb(db, `tiktok|${v.item_id}`, v.thumbnail_url)) log.thumbs++; }
       log.posts += keep.length;
     }
     const next = data.cursor;
