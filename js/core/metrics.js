@@ -100,6 +100,9 @@ export const fmtDate = (s) => (s ? `${Number(s.slice(8, 10))} ${MONTHS[Number(s.
 export function resolvePeriod(preset, ref, custom) {
   const r = parseYmd(ref); const y = r.getFullYear(), m = r.getMonth();
   const start = (yy, mm) => ymd(new Date(yy, mm, 1));
+  // Un mes concreto ("mes:2026-12"). Si es el mes del último dato, termina en ese dato.
+  const mo = /^mes:(\d{4})-(\d{2})$/.exec(preset || '');
+  if (mo) { const end = endOfMonth(+mo[1], +mo[2] - 1), from = `${mo[1]}-${mo[2]}-01`; return { from, to: ref >= from && ref < end ? ref : end, label: monthLabel(`${mo[1]}-${mo[2]}`) }; }
   switch (preset) {
     case 'mes_actual': return { from: start(y, m), to: ref, label: 'Mes actual' };
     case 'mes_anterior': return { from: start(y, m - 1), to: endOfMonth(y, m - 1), label: 'Mes anterior' };

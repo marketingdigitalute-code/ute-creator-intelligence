@@ -5,9 +5,11 @@ import { lineChart, barChart, doughnut, mountSparks } from '../ui/charts.js';
 import { median, accountGrowth, snapshotAtOrBefore } from '../core/metrics.js';
 import { filterPosts, snapsByAccount, PLATFORMS, FORMATS, FORMAT_COLOR, FUNNEL, FUNNEL_COLOR } from '../core/analytics.js';
 import { bindPostClicks } from './shared.js';
-import { topTriple } from './tops.js';
+import { topTriple, topBoard, bindTopBoard, TOP_METRICS } from './tops.js';
+import { rankAccounts } from '../core/query.js';
 import { drillAttr, bindDrills } from './drill.js';
 import { planDash } from './plan.js';
+import { facultyPicker, facultySection, bindFaculties, pickableUnits, unitName } from './faculties.js';
 import { store } from '../core/store.js';
 import { pendingCount } from './comments.js';
 let DRILL_POSTS = [], DRILL_PERIOD = '';
@@ -18,7 +20,7 @@ const med = (xs, f) => { const v = xs.map(f).filter(isNum); return v.length ? me
 const erOf = (xs) => { const ok = xs.filter((x) => isNum(x.interactions) && isNum(x.m.reach) && x.m.reach > 0); const r = sum(ok, (x) => x.m.reach); return r ? (sum(ok, (x) => x.interactions) / r) * 100 : null; };
 const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const AGE_ORDER = ['13-17', '18-24', '25-34', '35-44', '45-54', '55-64', '65+'];
-const SECTIONS = [['dImp', 'Impacto por red'], ['dPub', 'Publicaciones'], ['dCom', 'Comunidad'], ['dEng', 'Engagement'], ['dCon', 'Contenido'], ['dAud', 'Audiencia'], ['dFun', 'Embudo'], ['dEvo', 'Mes a mes'], ['dPlan', 'Plan de contenido']];
+const SECTIONS = [['dImp', 'Impacto por red'], ['dCom', 'Comunidad'], ['dEng', 'Engagement'], ['dCon', 'Contenido'], ['dAud', 'Audiencia'], ['dFun', 'Embudo'], ['dEvo', 'Mes a mes'], ['dPlan', 'Plan de contenido']];
 
 const isInst = (s, a) => s.units.find((u) => u.id === a.unit_id)?.type === 'institucional';
 const unitShort = (s, a) => (s.units.find((u) => u.id === a.unit_id)?.name || '').replace(' (DEMO)', '');
@@ -32,21 +34,15 @@ function months12(to) {
 }
 
 
-/** Lo más destacado reciente: últimos 7 días con datos, dentro del alcance elegido (facultad/red/creador/cuenta). */
+/** Lo más destacado del periodo elegido, dentro del alcance elegido (facultad/red/creador/cuenta). */
 function highlights(ctx, D) {
-  const ids = new Set(D.accs.map((a) => a.id));
-  const xs = (ctx.enriched || []).filter((x) => ids.has(x.account_id) && x.published_at);
-  if (!xs.length) return '';
-  const last = xs.map((x) => x.published_at.slice(0, 10)).sort().at(-1);
-  const from = new Date(new Date(last + 'T12:00:00').getTime() - 6 * 864e5).toISOString().slice(0, 10);
-  const rec = xs.filter((x) => { const d = x.published_at.slice(0, 10); return d >= from && d <= last; });
+  const rec = D.cur; if (!rec.length) return '';
   const top = (k) => rec.filter((x) => isNum(x.m[k]) && x.m[k] > 0).sort((a, b) => b.m[k] - a.m[k])[0];
   const box = (label, k, unit) => { const x = top(k);
     return `<div class="hl" ${x ? `data-post="${esc(x.id)}" role="button" tabindex="0"` : ''}><div class="hl-k">${label}</div>${x ? `${thumb(x)}<div class="hl-t">${esc(x.title || 'Sin título')}</div><div class="hl-s">${platBadge(x.platform)} <b>${fmt(x.m[k], 'int')}</b> ${unit} · ${fmtDate(x.published_at)}</div>` : '<div class="hl-na">No disponible</div>'}</div>`; };
   const pend = pendingCount(ctx);
-  const inter = sum(rec, (x) => x.interactions), reach = sum(rec, (x) => x.m.reach);
-  return `<section class="dsec dhl"><h2>Lo más destacado reciente <span class="small muted" style="font-weight:400">· ${fmtDate(from)} – ${fmtDate(last)} (últimos 7 días con publicaciones)</span></h2>
-    <div class="hl-sum"><span><b>${rec.length}</b> publicaciones</span><span><b>${isNum(reach) ? fmt(reach, 'int') : 'No disponible'}</b> de alcance</span><span><b>${isNum(inter) ? fmt(inter, 'int') : 'No disponible'}</b> interacciones</span>${pend ? `<a href="#comentarios" class="hl-alert">${pend} ${pend === 1 ? 'publicación' : 'publicaciones'} con comentarios sin gestionar ›</a>` : ''}</div>
+  return `<section class="dsec dhl"><h2>Lo más destacado del periodo</h2>
+    ${pend ? `<div class="hl-sum"><a href="#comentarios" class="hl-alert">${pend} ${pend === 1 ? 'publicación' : 'publicaciones'} con comentarios sin gestionar ›</a></div>` : ''}
     <div class="hl-grid">${box('Más alcance', 'reach', 'de alcance')}${box('Más guardados', 'saves', 'guardados')}${box('Más compartidos', 'shares', 'compartidos')}${box('Más comentados', 'comments', 'comentarios')}</div></section>`;
 }
 
@@ -55,7 +51,7 @@ function compute(ctx) {
   const s = ctx.state, L = ctx.local;
   const all = s.accounts.filter((a) => s.posts.some((x) => x.account_id === a.id) || s.account_snapshots.some((x) => x.account_id === a.id));
   const crSet = L.dCr ? new Set((s.creator_accounts || []).filter((x) => x.creator_id === L.dCr).map((x) => x.account_id)) : null;
-  const accs = all.filter((a) => (L.dPlat === 'all' || a.platform === L.dPlat) && (L.dWho === 'all' || a.unit_id === L.dWho) && (!crSet || crSet.has(a.id)) && (!L.dAcc || a.id === L.dAcc));
+  const accs = all.filter((a) => (L.dPlat === 'all' || a.platform === L.dPlat) && (!L.dUnits?.length || L.dUnits.includes(a.unit_id)) && (!crSet || crSet.has(a.id)) && (!L.dAcc || a.id === L.dAcc));
   const ids = new Set(accs.map((a) => a.id));
   const cur = filterPosts(ctx.enriched, ALL, ctx.p).filter((x) => ids.has(x.account_id));
   const prev = filterPosts(ctx.enriched, ALL, ctx.prev).filter((x) => ids.has(x.account_id));
@@ -104,6 +100,29 @@ function audience(s, accs, gCur) {
 }
 
 const dl = (v, pv) => (isNum(v) && isNum(pv) && pv ? ((v - pv) / Math.abs(pv)) * 100 : null);
+// Vistas del Dashboard: primero cómo va todo, luego pieza por pieza, luego quién va primero.
+const TABS = [['global', 'Global', 'Cómo va todo'], ['post', 'Por post', 'Qué se publicó y cómo le fue'], ['rank', 'Rankings', 'Qué funcionó mejor']];
+const tabBar = (cur) => `<div class="dtabs" role="group" aria-label="Vista del Dashboard">${TABS.map(([k, l, d]) => `<button data-dtab="${k}" class="${cur === k ? 'on' : ''}" aria-pressed="${cur === k}"><b>${l}</b><span>${d}</span></button>`).join('')}</div>`;
+
+/** Cifra principal con su significado escrito debajo: se entiende sin conocer la métrica. */
+function bigTile(label, what, v, pv, kind = 'int', sign = false) {
+  const d = dl(v, pv);
+  return `<div class="dt dbig${drillAttr(label) ? ' drill' : ''}"${drillAttr(label)}><span>${label}</span><b>${isNum(v) ? (sign && v > 0 ? '+' : '') + fmt(v, kind) : '<span class="na">No disponible</span>'}</b>
+    ${isNum(d) ? `<small class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '▲' : '▼'} ${fmt(Math.abs(d), 'dec')} % vs antes</small>` : ''}<p>${what}</p></div>`;
+}
+/** El resultado del periodo en dos frases. */
+function say(ctx, who, c, p) {
+  if (!c.n) return `<p class="ask-say"><b>${esc(who)}</b> no tiene publicaciones cargadas en este periodo. Elija otro periodo arriba.</p>`;
+  const d = dl(c.reach, p.reach);
+  return `<p class="ask-say"><b>${esc(who)}</b> hizo <b>${fmt(c.n, 'int')}</b> ${c.n === 1 ? 'publicación' : 'publicaciones'}${isNum(c.reach) ? `, con un alcance acumulado de <b>${fmt(c.reach, 'int')}</b>` : ''}${isNum(c.er) ? `. Por cada 100 cuentas alcanzadas hubo <b>${fmt(c.er, 'dec')}</b> interacciones` : ''}.${isNum(d) ? ` El alcance ${d >= 0 ? 'subió' : 'bajó'} <b>${fmt(Math.abs(d), 'int')} %</b> frente al periodo anterior.` : ''}</p>`;
+}
+/** Ranking de cuentas con la misma métrica elegida en el ranking de publicaciones. */
+function accountBoard(ctx, D) {
+  const k = ctx.local.tpM, label = TOP_METRICS[k][0]; const rows = rankAccounts(ctx.state, ctx.enriched, D.accs, ctx.p, k); if (rows.length < 2) return '';
+  return `<section class="dsec"><h2>Ranking de cuentas por ${esc(label.toLowerCase())}</h2><div class="card"><div class="table-wrap"><table class="ctab ask-r"><thead><tr><th>#</th><th>Cuenta</th><th class="r">${esc(label)}</th><th class="r">Publ.</th><th class="r">Alcance por publ.</th><th class="r">Engagement</th><th></th></tr></thead><tbody>
+    ${rows.map((x, i) => `<tr><td class="muted">${i + 1}</td><td>${platBadge(x.a.platform)} <b>${esc(x.a.handle)}</b></td><td class="r"><b class="tp-big">${isNum(x.v) ? fmt(x.v, 'int') : '—'}</b></td><td class="r">${x.n}</td><td class="r">${isNum(x.reach_med) ? fmt(x.reach_med, 'int') : '—'}</td><td class="r">${isNum(x.er) ? fmt(x.er, 'pct2') : '—'}</td><td class="r"><button class="btn sm" data-dacc="${esc(x.a.id)}">Ver cuenta</button></td></tr>`).join('')}
+  </tbody></table></div><p class="small muted keep">El total favorece a la cuenta más grande y a la que más publica. Para comparar cuentas de distinto tamaño mire el engagement.</p></div></section>`;
+}
 function tile(label, v, pv, kind = 'int', spark = null, color = '#0F4495', suf = '') {
   if (!isNum(v)) return '';
   const d = dl(v, pv);
@@ -119,7 +138,7 @@ const na = () => ''; // Sin dato: el bloque no se muestra
 function matrix(ctx, D, accRows) {
   const s = ctx.state, L = ctx.local;
   const plats = L.dPlat === 'all' ? Object.keys(PLATFORMS) : [L.dPlat];
-  const units = s.units.filter((u) => u.active !== false && (L.dWho === 'all' || u.id === L.dWho)
+  const units = s.units.filter((u) => u.active !== false && (!L.dUnits.length || L.dUnits.includes(u.id))
     && (u.type === 'facultad' || u.type === 'institucional' || s.accounts.some((a) => a.unit_id === u.id)));
   const order = { institucional: 0, facultad: 1, posgrado: 2, educacion_continua: 3, otra: 4 };
   units.sort((a, b) => (order[a.type] ?? 9) - (order[b.type] ?? 9) || a.name.localeCompare(b.name));
@@ -144,7 +163,7 @@ const dowOf = (d) => (new Date(d + 'T12:00:00').getDay() + 6) % 7;
 const vsTxt = (idx) => (isNum(idx) ? `${idx >= 1 ? '+' : '−'}${fmt(Math.abs((idx - 1) * 100), 'int')} %` : '—');
 const PERF = { alto: ['Rindió más que su promedio', 'up'], medio: ['En su promedio', ''], bajo: ['Rindió menos que su promedio', 'down'], reciente: ['Aún sumando alcance', ''] };
 function postsSection(ctx, cur) {
-  const L = ctx.local, s = ctx.state; L.dpSort ??= 'date'; L.dpFmt ??= 'all'; L.dpN ??= 24; L.dpDay ??= null; L.dpCr ??= 'all'; L.dpAc ??= 'all';
+  const L = ctx.local, s = ctx.state; L.dpSort ??= 'reach'; L.dpFmt ??= 'all'; L.dpN ??= 24; L.dpDay ??= null; L.dpCr ??= 'all'; L.dpAc ??= 'all';
   if (!cur.length) return '<div class="card muted">No hay publicaciones en este periodo.</div>';
   const crName = (id) => (id ? (s.creators.find((c) => c.id === id)?.name || '—').replace(' (DEMO)', '') : 'Sin asignar');
   const accOf = (id) => s.accounts.find((a) => a.id === id);
@@ -169,12 +188,13 @@ function postsSection(ctx, cur) {
       <div class="pub-big"><b>${fil.length}</b><span>${fil.length === 1 ? "publicación" : "publicaciones"}${active.length ? ' con este filtro' : ''}</span><small>de ${cur.length} en el periodo · ${new Set(fil.map((x) => x.creator_id).filter(Boolean)).size} creadores · ${new Set(fil.map((x) => x.account_id)).size} cuentas</small></div>
       <div class="pub-fmt">${fmts.map((f) => { const n = exFmt.filter((x) => x.format === f).length; return `<button data-dpf="${f}" class="${L.dpFmt === f ? 'on' : ''}" style="--fc:${FORMAT_COLOR[f]}"><b>${n}</b><span>${FORMATS[f]}</span></button>`; }).join('')}</div>
     </div>
+    <details class="card dfold" id="dpFold" ${L.dpOpen || L.dpDay || L.dpCr !== 'all' || L.dpAc !== 'all' ? 'open' : ''}><summary><b>Filtrar por día, creador o cuenta</b></summary>
     <div class="card dcard"><h3>¿Qué día se publicó?</h3>
       <div class="pub-days">${days.map((d) => { const n = perDay.get(d) || 0; const w = dowOf(d); return `<button class="pd ${L.dpDay === d ? 'on' : ''} ${w >= 5 ? 'we' : ''}" data-dpd="${d}" ${n ? '' : 'disabled'} title="${DOWL[w]} ${+d.slice(8)}: ${n} publ."><span class="pdn">${n || ''}</span><i style="height:${Math.round((n / maxD) * 100)}%"></i><span class="pdl">${+d.slice(8)}</span><span class="pdw">${DOW1[w]}</span></button>`; }).join('')}</div></div>
     <div class="dgrid g2">
       <div class="card dcard"><h3>¿Quién publicó?</h3><div class="pub-who">${crs.map((c) => `<button data-dpc="${esc(c.id)}" class="${L.dpCr === c.id ? 'on' : ''}"><span>${esc(c.name)}</span><i style="width:${Math.round((c.n / Math.max(1, crs[0].n)) * 100)}%"></i><b>${c.n}</b></button>`).join('')}</div></div>
       <div class="card dcard"><h3>¿En qué cuenta?</h3><div class="pub-who">${accs.map((r) => `<button data-dpa="${esc(r.id)}" class="${L.dpAc === r.id ? 'on' : ''}"><span>${platBadge(r.a?.platform)} ${esc(r.a?.handle || '')}</span><i style="width:${Math.round((r.n / Math.max(1, accs[0].n)) * 100)}%"></i><b>${r.n}</b></button>`).join('')}</div></div>
-    </div>
+    </div></details>
     <div class="row between dpbar"><div class="pub-active">${active.length ? active.map(([l, k]) => `<button class="chip-x" data-dpx="${k}">${esc(l)} ✕</button>`).join('') + '<button class="btn ghost sm" data-dpx="all">Quitar filtros</button>' : '<span class="small muted">Sin filtros</span>'}</div>
       <div class="seg">${[['date', 'Más recientes'], ['reach', 'Más alcance'], ['inter', 'Más interacciones'], ['idx', 'Mejor vs su promedio']].map(([k, l]) => `<button data-dps="${k}" class="${L.dpSort === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
     <div class="dpgrid">${shown.map((x) => { const a = accOf(x.account_id); const pf = PERF[x.perf];
@@ -293,18 +313,13 @@ function evoTable(ms) {
 
 export const dashboardView = {
   render(ctx) {
-    const L = ctx.local; L.dPlat ??= 'all'; L.dWho ??= 'all'; L.dAcc ??= null; L.dCr ??= null;
-    if (L.dWho !== 'all' && !ctx.state.units.some((u) => u.id === L.dWho)) L.dWho = 'all';
-    if (!ctx.state.posts.length && !ctx.state.account_snapshots.length) return `<div class="page-head"><div><h1>Inicio</h1></div></div><div class="card empty"><h3>Aún no hay datos</h3><p>Cargue datos desde Actualizar datos.</p><a class="btn primary" href="#actualizar">Cargar datos</a></div>`;
+    const L = ctx.local; L.dPlat ??= 'all'; L.dTab ??= 'global'; L.dUnits ??= []; L.dAcc ??= null; L.dCr ??= null;
+    L.dUnits = L.dUnits.filter((id) => ctx.state.units.some((u) => u.id === id) && ctx.state.accounts.some((a) => a.unit_id === id && (ctx.state.posts.some((x) => x.account_id === a.id) || ctx.state.account_snapshots.some((x) => x.account_id === a.id))));
+    if (!ctx.state.posts.length && !ctx.state.account_snapshots.length) return `<div class="page-head"><div><h1>Dashboard</h1></div></div><div class="card empty"><h3>Aún no hay datos</h3><p>Cargue datos desde Actualizar datos.</p><a class="btn primary" href="#actualizar">Cargar datos</a></div>`;
     const D = compute(ctx); const { s, cur, prev, fc, fp, ms } = D; DRILL_POSTS = cur; DRILL_PERIOD = `${fmtDate(ctx.p.from)} – ${fmtDate(ctx.p.to)}`;
     if (L.dAcc && !D.accs.length) { L.dAcc = null; return dashboardView.render(ctx); }
     const acc = L.dAcc ? D.accs[0] : null;
-    const uName = (u) => u.name.replace(' (DEMO)', '').replace(/^Fac\. /, 'Facultad de ').replace('Institucional UTE', 'UTE oficial');
-    const inst = s.units.filter((u) => u.type === 'institucional'), facs = s.units.filter((u) => u.type === 'facultad').sort((a, b) => a.name.localeCompare(b.name)), others = s.units.filter((u) => !['institucional', 'facultad'].includes(u.type) && s.accounts.some((a) => a.unit_id === u.id));
-    const uo = (u) => `<option value="${esc(u.id)}" ${L.dWho === u.id ? 'selected' : ''}>${esc(uName(u))}</option>`;
-    const unitOpts = `<option value="all">Toda la UTE (oficial + facultades)</option>${inst.map(uo).join('')}<optgroup label="Facultades">${facs.map(uo).join('')}</optgroup>${others.length ? `<optgroup label="Otras unidades">${others.map(uo).join('')}</optgroup>` : ''}`;
-    const crSetP = L.dCr ? new Set((s.creator_accounts || []).filter((x) => x.creator_id === L.dCr).map((x) => x.account_id)) : null;
-    const pickAccs = D.all.filter((a) => (L.dPlat === 'all' || a.platform === L.dPlat) && (L.dWho === 'all' || a.unit_id === L.dWho) && (!crSetP || crSetP.has(a.id)));
+    const units = pickableUnits(ctx, D.all);
     const crOpts = store.user.role !== 'creador' ? s.creators.filter((c) => (s.creator_accounts || []).some((x) => x.creator_id === c.id)) : [];
     const sp = (k) => ms.map((m) => m[k]);
     const k = (xs) => ({ n: xs.length, reach: sum(xs, (x) => x.m.reach), views: sum(xs, (x) => x.m.views), inter: sum(xs, (x) => x.interactions), er: erOf(xs), shares: sum(xs, (x) => x.m.shares), saves: sum(xs, (x) => x.m.saves), comments: sum(xs, (x) => x.m.comments), watch: med(xs, (x) => x.m.avg_watch_s), clicks: sum(xs, (x) => x.m.clicks), leads: sum(xs, (x) => x.m.leads) });
@@ -338,24 +353,25 @@ export const dashboardView = {
     const audBody = `<div class="dgrid g2">${card(`Ciudades ${covA(A.city)}`, A.city.rows.length ? cv('dCity') : na('Conecte TikTok o, para Meta, importe el reporte de audiencia.'))}${card(`Edad ${covA(A.age)}`, A.age.rows.length ? cv('dAge') : na('TikTok no entrega edades por API.'))}</div>
         <div class="dgrid g2">${card(`¿A qué hora está conectada? ${covA(A.hour)}`, A.hour.rows.length ? cv('dHour', 'sm') : na('Importe "seguidores en línea" de Instagram. Mientras tanto vea el mejor horario por rendimiento en Insights.'))}${card(`¿Qué día está más activa? ${covA(A.day)}`, A.day.rows.length ? cv('dDay', 'sm') : na('Sin dato de actividad por día.'))}</div>
         <div class="dgrid g2">${card(`Género ${covA(A.gen)}`, A.gen.rows.length ? cv('dGen', 'sm') : na('No importado.'))}${card(`Países ${covA(A.country)}`, A.country.rows.length ? cv('dCty', 'sm') : na('No importado.'))}</div>`;
-    return `<div class="page-head"><div><h1>${store.user.role === 'creador' ? 'Mi inicio' : 'Inicio'}</h1></div></div>
-      <div class="card dpick">
-        <div class="dpk"><label>Facultad</label><select id="dWho">${unitOpts}</select></div>
-        <div class="dpk"><label>Red social</label><select id="dPlat">${[['all', 'Todas las redes'], ...Object.entries(PLATFORMS)].map(([k2, l]) => `<option value="${k2}" ${L.dPlat === k2 ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-        ${crOpts.length ? `<div class="dpk"><label>Creador</label><select id="dCr"><option value="">Todos los creadores</option>${crOpts.map((c) => `<option value="${esc(c.id)}" ${L.dCr === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>` : ''}
-        <div class="dpk"><label>Cuenta</label><select id="dAcc"><option value="">Todas (${pickAccs.length})</option>${pickAccs.map((a) => `<option value="${esc(a.id)}" ${L.dAcc === a.id ? 'selected' : ''}>${esc(PLATFORMS[a.platform])} · ${esc(a.handle)}</option>`).join('')}</select></div>
-        ${L.dWho !== 'all' || L.dPlat !== 'all' || L.dAcc || L.dCr ? '<button class="btn" id="dReset">Ver todo</button>' : ''}
-      </div>
-      ${acc ? '' : highlights(ctx, D)}
+    const scope = `${L.dUnits.length ? L.dUnits.map((id) => unitName(s.units.find((u) => u.id === id))).join(' + ') : store.user.role === 'creador' ? 'Todas sus cuentas' : 'Toda la UTE'}`;
+    const viewing = `${acc ? acc.handle : scope} · ${acc ? PLATFORMS[acc.platform] : L.dPlat === 'all' ? 'todas las plataformas' : PLATFORMS[L.dPlat]}${L.dCr ? ` · ${s.creators.find((x) => x.id === L.dCr)?.name || ''}` : ''}`;
+    const shell = (body) => {
+      return `<div class="page-head"><div><h1>${store.user.role === 'creador' ? 'Mi dashboard' : 'Dashboard'}</h1></div></div>
+      <details class="dfil card" id="dFil" ${L.dFilOpen ? 'open' : ''}><summary><span>Viendo <b>${esc(viewing)}</b></span><i>${L.dFilOpen ? 'Ocultar filtros' : 'Cambiar facultad, plataforma o creador'}</i></summary><div class="dpick">
+        ${facultyPicker(ctx, units)}
+        <div class="dpk"><label for="dPlat">Plataforma</label><select id="dPlat">${[['all', 'Todas las plataformas'], ...Object.entries(PLATFORMS)].map(([k2, l]) => `<option value="${k2}" ${L.dPlat === k2 ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        ${crOpts.length ? `<div class="dpk"><label for="dCr">Creador</label><select id="dCr"><option value="">Todos los creadores</option>${crOpts.map((c) => `<option value="${esc(c.id)}" ${L.dCr === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>` : ''}
+      </div></details>
+      ${L.dUnits.length || L.dPlat !== 'all' || L.dAcc || L.dCr ? `<div class="dback">${acc ? '<button class="btn sm" id="dAccX">← Volver a la facultad completa</button>' : ''}<button class="btn sm" id="dReset">${store.user.role === 'creador' ? 'Ver todas mis cuentas' : 'Ver toda la UTE'}</button></div>` : ''}
+      <div class="dtabs-w">${tabBar(L.dTab)}<a href="#consulta" class="dcmp">Comparar dos cuentas o meses →</a></div>
+      ${body}`;
+    };
+    const full = () => `
       <nav class="dnav">${SECTIONS.map(([id, l], i) => `<button data-dgo="${id}"><i>${i + 1}</i>${l}</button>`).join('')}</nav>
-
-      <div class="dkpis k7">${tile('Seguidores', fc.end, fp.endCmp, 'int', sp('fol'))}${tile('Crecimiento neto', fc.net, fp.netCmp, 'int', sp('net'), '#2F7D5B')}${tile('Alcance', c.reach, p.reach, 'int', sp('reach'))}${tile('Reproducciones', c.views, p.views, 'int', sp('views'), '#8E5BB5')}${tile('Interacciones', c.inter, p.inter, 'int', sp('inter'), '#E8561E')}${tile('Engagement', c.er, p.er, 'pct2', sp('er'), '#E8561E')}${tile('Publicaciones', c.n, p.n, 'int', sp('n'), '#5B8DD6')}</div>
 
       <section class="dsec" id="dImp"><h2><i>1</i>Impacto por red</h2>${followersBlock(ctx, D)}${impactSection(ctx, cur, prev, D.accs)}</section>
 
-      <section class="dsec" id="dPub"><h2><i>2</i>Publicaciones</h2>${postsSection(ctx, cur)}</section>
-
-      <section class="dsec" id="dCom"><h2><i>3</i>Crecimiento de comunidad</h2>
+      <section class="dsec" id="dCom"><h2><i>2</i>Crecimiento de comunidad</h2>
         <div class="dkpis k4">${tile('Seguidores al cierre', fc.end, fp.endCmp)}${tile('Ganados netos', fc.net, fp.netCmp)}${tile('Crecimiento', fc.pct, fp.pct, 'pct')}${tile('Visitas al perfil', fc.visits, fp.visits)}</div>
         <div class="dgrid g21">${card('Seguidores por red · 12 meses', ms.some((m) => isNum(m.fol)) ? cv('dFol') : na('Importe seguidores mensuales para ver la curva.'))}${card('Ganados netos por mes', ms.some((m) => isNum(m.net)) ? cv('dNet') : na('Se necesitan dos fotos de seguidores seguidas.'))}</div>
         <div class="dgrid g2">${card('¿A quién llega? Seguidores vs no seguidores', isNum(sum(D.sc, (z) => z.reach_followers)) ? `<div class="dsplit">${split(sum(D.sc, (z) => z.reach_followers), sum(D.sc, (z) => z.reach_non_followers), 'Seguidores', 'No seguidores', '#0F4495', '#E8561E')}</div>` : na('Importe "Alcance seguidores" y "Alcance no seguidores" en el archivo de seguidores. Facebook no lo entrega.'))}
@@ -363,14 +379,14 @@ export const dashboardView = {
         ${accTable}
       </section>
 
-      <section class="dsec" id="dEng"><h2><i>4</i>Alcance y engagement</h2>
+      <section class="dsec" id="dEng"><h2><i>3</i>Alcance y engagement</h2>
         <div class="dgrid g21">${card('Alcance orgánico y pagado · 12 meses', ms.some((m) => isNum(m.paid)) ? cv('dPaid') : na('Importe "Alcance pagado" desde el Administrador de anuncios de Meta. Aplica a las cuentas con pauta (UTE oficial).'))}${card('Este periodo', paidK.n ? `<div class="dsplit">${split(paidK.org, paidK.paid, 'Orgánico', 'Pagado', '#2F7D5B', '#D97745')}</div><div class="dkpis k2" style="margin-top:10px">${tile('Reproducciones orgánicas', paidK.vOrg, null)}${tile('Reproducciones pagadas', paidK.vPaid, null)}</div>` : na('Sin dato de pauta en el periodo.'))}</div>
         <div class="dkpis k5">${tile('Engagement por alcance', c.er, p.er, 'pct2')}${tile('Comentarios', c.comments, p.comments)}${tile('Compartidos y envíos', c.shares, p.shares)}${tile('Guardados', c.saves, p.saves)}${tile('Segundos vistos por video', c.watch, p.watch, 'sec')}</div>
         <div class="dgrid g21">${card('Engagement e interacciones · 12 meses', cv('dEr'))}${card('De qué está hecho', isNum(c.inter) ? cv('dMix', 'sm') : na('Sin interacciones en el periodo.'))}</div>
         <div class="dgrid g2">${card('Engagement por red', cv('dErPlat', 'sm'))}${card('Engagement por formato', cv('dErFmt', 'sm'))}</div>
       </section>
 
-      <section class="dsec" id="dCon"><h2><i>5</i>¿Qué contenido gusta más?</h2>
+      <section class="dsec" id="dCon"><h2><i>4</i>¿Qué contenido gusta más?</h2>
         <div class="dgrid g2">${card('¿Qué formato rinde más? ', fmts.length ? cv('dFmt', 'sm') : na('Sin publicaciones.'))}${card('Qué se publicó · 12 meses', cv('dProd', 'sm'))}</div>
         <div class="dgrid g2">${card('Lo que más funcionó', postList(ranked.slice(0, 5)))}${card('Lo que menos funcionó', postList(ranked.slice(-3).reverse()))}</div>
         <div class="dgrid g2">${card('¿Qué temática rinde más? ', topics.length ? cv('dTop', 'sm') : na('Agregue la columna "Tema" al importar o etiquete el tema.'))}${card('Las que más seguidores trajeron', followTop.length ? `<div class="dposts">${followTop.map((x) => `<div class="dpost" data-post="${esc(x.id)}" role="button" tabindex="0">${thumb(x)}<div><div class="rank-title">${esc(x.title)}</div><div class="rank-sub">${platBadge(x.platform)} <span>${fmtDate(x.published_at)}</span></div></div><div class="rank-val"><span class="up">+${fmt(x.m.follows, 'int')}</span><small>seguidores</small></div></div>`).join('')}</div>` : na('Instagram lo entrega por publicación (API o columna "Nuevos seguidores"). Facebook y TikTok no.'))}</div>
@@ -383,30 +399,44 @@ export const dashboardView = {
         </tbody></table></div></div>
       </section>
 
-      <section class="dsec" id="dAud"><h2><i>6</i>Audiencia: dónde está y quién es</h2>
+      <section class="dsec" id="dAud"><h2><i>5</i>Audiencia: dónde está y quién es</h2>
         ${[A.city, A.age, A.hour, A.day, A.gen, A.country].every((x) => !x?.rows?.length) ? '<div class="card dempty"><b>Todavía no hay datos de audiencia.</b> Descargue de Meta Business Suite › Estadísticas › Audiencia las ciudades, edades y género, cópielos en la plantilla "Audiencias" e impórtela. TikTok no entrega estos datos por cuenta.</div>' : audBody}
       </section>
 
-      <section class="dsec" id="dFun"><h2><i>7</i>Embudo: para qué sirvió cada publicación</h2>
+      <section class="dsec" id="dFun"><h2><i>6</i>Embudo: para qué sirvió cada publicación</h2>
         ${unl ? `<p class="small muted dnote">${unl} de ${cur.length} publicaciones sin etapa. <a href="#etiquetar">Etiquetar →</a></p>` : ''}
         <div class="dfun">${fun.map((r) => `<div class="dfs" style="--c:${FUNNEL_COLOR[r.st]}"><span>${FUNNEL[r.st]}</span><b>${r.n}</b><small>publicaciones</small>
           <dl>${r.st === 'reconocimiento' ? `<dt>Alcance por post</dt><dd>${isNum(r.reach) ? fmt(r.reach, 'int') : '—'}</dd>` : r.st === 'consideracion' ? `<dt>Guardados por post</dt><dd>${isNum(r.saves) ? fmt(r.saves, 'int') : '—'}</dd><dt>Compartidos por post</dt><dd>${isNum(r.shares) ? fmt(r.shares, 'int') : '—'}</dd>` : r.st === 'conversion' ? `<dt>Clics</dt><dd>${isNum(r.clicks) ? fmt(r.clicks, 'int') : '—'}</dd><dt>Leads</dt><dd>${isNum(r.leads) ? fmt(r.leads, 'int') : '—'}</dd>` : `<dt>Engagement</dt><dd>${isNum(r.er) ? fmt(r.er, 'pct2') : '—'}</dd>`}</dl></div>`).join('')}</div>
         <div class="dgrid g2" style="margin-top:14px">${card('Conversión', `<div class="dkpis k2">${tile('Clics', c.clicks, p.clicks)}${tile('Leads', c.leads, p.leads)}</div>`)}${card('Ritmo', `<div class="dkpis k2">${tile('Publicaciones', c.n, p.n)}${tile('Cuentas activas', new Set(cur.map((x) => x.account_id)).size, new Set(prev.map((x) => x.account_id)).size)}</div>`)}</div>
       </section>
-      <section class="dsec" id="dEvo"><h2><i>8</i>Evolución mensual</h2>${evoTable(ms)}</section>
-      <section class="dsec" id="dPlan"><h2><i>9</i>Cumplimiento del plan de contenido</h2>${planDash(ctx) || '<p class="muted">Todavía no hay piezas planificadas. Cuando los creadores armen su plan en Planificación, aquí verá cuánto se cumplió y la comparación mes a mes.</p>'}</section>
+      <section class="dsec" id="dEvo"><h2><i>7</i>Evolución mensual</h2>${evoTable(ms)}</section>
+      <section class="dsec" id="dPlan"><h2><i>8</i>Cumplimiento del plan de contenido</h2>${planDash(ctx) || '<p class="muted">Todavía no hay piezas planificadas. Cuando los creadores armen su plan en Planificación, aquí verá cuánto se cumplió y la comparación mes a mes.</p>'}</section>
       <p class="small muted">Engagement = interacciones ÷ alcance. "vs su promedio" compara el alcance con el de las publicaciones de la misma cuenta en los 180 días anteriores (mediana).</p>`;
+    if (L.dTab === 'post') return shell(`<section class="dsec">${postsSection(ctx, cur)}</section>`);
+    if (L.dTab === 'rank') return shell(cur.length ? `<section class="dsec"><h2>Ranking de publicaciones</h2>${topBoard(ctx, cur, true)}</section>${accountBoard(ctx, D)}` : '<div class="card muted">No hay publicaciones en este periodo.</div>');
+    const who = acc ? `${acc.handle} (${PLATFORMS[acc.platform]})` : `${scope === 'Todas sus cuentas' ? 'El conjunto de sus cuentas' : scope}${L.dPlat === 'all' ? '' : ` en ${PLATFORMS[L.dPlat]}`}`;
+    return shell(`${say(ctx, who, c, p)}
+      <div class="dkpis dk4">${bigTile('Alcance', 'Cuentas que vieron cada publicación, sumadas. No son personas únicas.', c.reach, p.reach)}${bigTile('Reproducciones', 'Veces que se vio el contenido. Una persona puede contar varias veces.', c.views, p.views)}${bigTile('Interacciones', 'Me gusta, comentarios, compartidos y guardados.', c.inter, p.inter)}${bigTile('Engagement', 'Interacciones por cada 100 cuentas alcanzadas.', c.er, p.er, 'pct2')}
+        ${bigTile('Seguidores', 'Total de seguidores de las cuentas al cierre del periodo.', fc.end, fp.endCmp)}${bigTile('Crecimiento neto', 'Seguidores ganados menos los perdidos.', fc.net, fp.netCmp, 'int', true)}${bigTile('Publicaciones', 'Piezas publicadas en el periodo.', c.n, p.n)}</div>
+      ${acc ? '' : highlights(ctx, D)}
+      ${acc ? '' : facultySection(ctx, D)}
+      <div class="dfull"><button class="btn" id="dFull" aria-expanded="${!!L.dFull}">${L.dFull ? 'Ocultar el análisis completo' : 'Ver el análisis completo'}</button>${L.dFull ? '' : '<span class="small muted">Impacto por red, comunidad, engagement, contenido, audiencia, embudo, mes a mes y plan</span>'}</div>
+      ${L.dFull ? full() : ''}`);
   },
   after(el, ctx) {
     const L = ctx.local;
     mountSparks(el); bindPostClicks(el, ctx); bindDrills(el, ctx, () => DRILL_POSTS, DRILL_PERIOD);
-    el.querySelector('#dWho')?.addEventListener('change', (e) => { L.dWho = e.target.value; L.dAcc = null; ctx.rerender(); });
-    el.querySelector('#dPlat')?.addEventListener('change', (e) => { L.dPlat = e.target.value; L.dAcc = null; ctx.rerender(); });
-    el.querySelector('#dReset')?.addEventListener('click', () => { L.dWho = 'all'; L.dPlat = 'all'; L.dAcc = null; L.dCr = null; ctx.rerender(); });
+    el.querySelector('#dReset')?.addEventListener('click', () => { L.dUnits = []; L.dPlat = 'all'; L.dAcc = null; L.dCr = null; store.setMeta('dash_sel', null); ctx.rerender(); });
     el.querySelector('#dCr')?.addEventListener('change', (e) => { L.dCr = e.target.value || null; L.dAcc = null; ctx.rerender(); });
-    el.querySelector('#dAcc')?.addEventListener('change', (e) => { L.dAcc = e.target.value || null; ctx.rerender(); });
-    el.querySelectorAll('[data-dacc]').forEach((r) => { const go = () => { L.dAcc = r.dataset.dacc; L.dWho = ctx.state.accounts.find((a) => a.id === r.dataset.dacc)?.unit_id || 'all'; ctx.rerender(); window.scrollTo({ top: 0, behavior: 'smooth' }); }; r.addEventListener('click', go); r.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }); });
+    el.querySelector('#dAccX')?.addEventListener('click', () => { L.dAcc = null; ctx.rerender(); });
+    el.querySelectorAll('[data-dacc]').forEach((r) => { const go = () => { L.dAcc = r.dataset.dacc; L.dTab = 'global'; const uid = ctx.state.accounts.find((a) => a.id === r.dataset.dacc)?.unit_id; L.dUnits = uid ? [uid] : []; ctx.rerender(); window.scrollTo({ top: 0, behavior: 'smooth' }); }; r.addEventListener('click', go); r.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }); });
     
+    const keep = (focus) => { const y = scrollY; ctx.rerender(); scrollTo(0, y); document.querySelector(focus)?.focus({ preventScroll: true }); };
+    el.querySelectorAll('[data-dtab]').forEach((b) => b.addEventListener('click', () => { L.dTab = b.dataset.dtab; keep(`[data-dtab="${L.dTab}"]`); }));
+    el.querySelector('#dFull')?.addEventListener('click', () => { L.dFull = !L.dFull; keep('#dFull'); });
+    el.querySelector('#dFil')?.addEventListener('toggle', (e) => { L.dFilOpen = e.target.open; e.target.querySelector('summary i').textContent = L.dFilOpen ? 'Ocultar filtros' : 'Cambiar facultad, plataforma o creador'; });
+    el.querySelector('#dpFold')?.addEventListener('toggle', (e) => { L.dpOpen = e.target.open; });
+    if (L.dTab === 'rank') bindTopBoard(el, ctx);
     const tog = (k, v) => { L[k] = L[k] === v ? (k === 'dpDay' ? null : 'all') : v; L.dpN = 24; ctx.rerender(); };
     el.querySelectorAll('[data-dpd]').forEach((b) => b.addEventListener('click', () => tog('dpDay', b.dataset.dpd)));
     el.querySelectorAll('[data-dpc]').forEach((b) => b.addEventListener('click', () => tog('dpCr', b.dataset.dpc)));
@@ -418,7 +448,7 @@ export const dashboardView = {
     el.querySelector('[data-toptab]')?.addEventListener('click', () => { L.rmode = 'top'; });
     el.querySelectorAll('[data-dgo]').forEach((b) => b.addEventListener('click', () => el.querySelector('#' + b.dataset.dgo)?.scrollIntoView({ behavior: 'smooth', block: 'start' })));
 
-    const D = compute(ctx); const { cur, ms } = D; const lbl = ms.map((m) => m.label); const q = (id) => el.querySelector('#' + id);
+    const D = compute(ctx); bindFaculties(el, ctx, D, DRILL_PERIOD); const { cur, ms } = D; const lbl = ms.map((m) => m.label); const q = (id) => el.querySelector('#' + id);
     const plats = Object.keys(PLATFORMS).filter((pk) => ms.some((m) => isNum(m.fp[pk])));
     if (q('dFol')) lineChart(q('dFol'), lbl, plats.map((pk) => ({ label: PLATFORMS[pk], data: ms.map((m) => m.fp[pk] ?? null), color: PLAT_COLOR[pk] })), { area: true, stacked: true });
     if (q('dFolDay')) { const snaps = snapsByAccount(ctx.state); const days = []; for (let d = ctx.p.from; d <= ctx.p.to; d = new Date(Date.parse(d + 'T12:00:00') + 864e5).toISOString().slice(0, 10)) days.push(d);
@@ -451,7 +481,7 @@ export const dashboardView = {
 export const execSummary = {
   render(ctx) {
     if (!ctx.state.posts.length && !ctx.state.account_snapshots.length) return `<div class="page-head"><div><h1>Resumen ejecutivo</h1></div></div><div class="card empty"><h3>Aún no hay datos</h3><a class="btn primary" href="#actualizar">Cargar datos</a></div>`;
-    const L = { dPlat: 'all', dWho: 'all', dAcc: null };
+    const L = { dPlat: 'all', dUnits: [], dAcc: null };
     const D = compute({ ...ctx, local: L }); const { cur, prev, fc, fp, ms, s } = D; DRILL_POSTS = cur; DRILL_PERIOD = `${fmtDate(ctx.p.from)} – ${fmtDate(ctx.p.to)}`;
     const sp = (k) => ms.map((m) => m[k]);
     const er = (xs) => { const ok = xs.filter((x) => isNum(x.interactions) && isNum(x.m.reach) && x.m.reach > 0); const r = sum(ok, (x) => x.m.reach); return r ? (sum(ok, (x) => x.interactions) / r) * 100 : null; };
@@ -476,7 +506,7 @@ export const execSummary = {
   },
   after(el, ctx) {
     mountSparks(el); bindDrills(el, ctx, () => DRILL_POSTS, DRILL_PERIOD);
-    const D = compute({ ...ctx, local: { dPlat: 'all', dWho: 'all', dAcc: null } }); const { ms } = D; const lbl = ms.map((m) => m.label); const q = (id) => el.querySelector('#' + id);
+    const D = compute({ ...ctx, local: { dPlat: 'all', dUnits: [], dAcc: null } }); const { ms } = D; const lbl = ms.map((m) => m.label); const q = (id) => el.querySelector('#' + id);
     const plats = Object.keys(PLATFORMS).filter((pk) => ms.some((m) => isNum(m.fp[pk])));
     if (q('xFol')) lineChart(q('xFol'), lbl, plats.map((pk) => ({ label: PLATFORMS[pk], data: ms.map((m) => m.fp[pk] ?? null), color: PLAT_COLOR[pk] })));
     if (q('xReach')) lineChart(q('xReach'), lbl, [{ label: 'Alcance', data: ms.map((m) => m.reach), color: '#0F4495' }], { area: true });

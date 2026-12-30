@@ -5,6 +5,7 @@ import { esc, fmt, fmtCompact, isNum, empty, PLAT_COLOR } from '../ui/components
 import { PLATFORMS, FORMATS, FORMAT_COLOR, filterPosts } from '../core/analytics.js';
 import { pageHead, bindPostClicks, accountOf } from './shared.js';
 import { lineChart } from '../ui/charts.js';
+import { monthCounts, monthTitle, monthPeriod } from '../core/query.js';
 
 const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const DOW = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
@@ -15,13 +16,13 @@ const med = (a) => { const v = a.filter(isNum).sort((x, y) => x - y); if (!v.len
 const okImg = (u) => u && /^(https:\/\/|data:image\/)/.test(u);
 const vs = (x) => (isNum(x.idx) ? `${x.idx >= 1 ? '+' : '−'}${fmt(Math.abs(x.idx - 1) * 100, 'int')} %` : null);
 const score = (x) => (isNum(x.idx) ? x.idx : null);
-const PERS = { p: 'Periodo del menú', 7: 'Últimos 7 días', 30: 'Últimos 30 días', 90: 'Últimos 90 días' };
+const PERS = { p: 'El mismo periodo del Dashboard', 7: 'Últimos 7 días', 30: 'Últimos 30 días', 90: 'Últimos 90 días' };
 const addD = (d, k) => { const [y, m, dd] = d.split('-').map(Number); const x = new Date(y, m - 1, dd + k); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
 // Periodo propio de esta vista (por defecto, el del menú). "Últimos N días" termina en el último dato cargado.
-function wPeriod(ctx) { const k = ctx.local.wPer || 'p'; if (k === 'p') return ctx.p; const to = ctx.ref; return { ...ctx.p, from: addD(to, -(+k - 1)), to }; }
+function wPeriod(ctx) { const k = ctx.local.wPer || 'p'; if (k === 'p') return ctx.p; if (k.startsWith('mes:')) return monthPeriod(k.slice(4), ctx.ref); const to = ctx.ref; return { ...ctx.p, from: addD(to, -(+k - 1)), to }; }
 const SORTS = { recientes: 'Más recientes', mejor: 'Mejor vs su promedio', peor: 'Peor vs su promedio', alcance: 'Más alcance', interacciones: 'Más interacciones' };
 
-function card(x, s, big = false) {
+export function card(x, s, big = false) {
   const a = accountOf(s, x.account_id); const col = FORMAT_COLOR[x.format] || '#9A948A'; const v = vs(x);
   const img = okImg(x.thumbnail_url) ? `<img src="${esc(x.thumbnail_url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="wph">${esc(FORMATS[x.format] || 'Post')}</span>`;
   const nb = big ? nc : n;
@@ -56,7 +57,7 @@ export const wallView = {
       return { f, c: g.length, reach: med(g.map((x) => x.m.reach)), inter: med(g.map((x) => x.interactions)), idx: med(g.map((x) => x.idx)) }; }).sort((a, b) => (b.idx ?? -1) - (a.idx ?? -1));
     const maxR = Math.max(1, ...fmts.map((r) => r.reach || 0));
     const accSel = `<select class="input sm" style="width:auto" id="wAcc" aria-label="Cuenta"><option value="">Todas las cuentas (${accs.length})</option>${accs.map((a) => `<option value="${a.id}" ${L.wAcc === a.id ? 'selected' : ''}>${PLATFORMS[a.platform]} · ${esc(a.handle)}</option>`).join('')}</select>`;
-    const perSel = `<select class="input sm" style="width:auto" id="wPer" aria-label="Periodo">${Object.entries(PERS).map(([k, l]) => `<option value="${k}" ${(L.wPer || 'p') === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+    const perSel = `<select class="input sm" style="width:auto" id="wPer" aria-label="Periodo">${Object.entries(PERS).map(([k, l]) => `<option value="${k}" ${(L.wPer || 'p') === k ? 'selected' : ''}>${l}</option>`).join('')}<optgroup label="Un mes">${[...monthCounts(ctx.enriched).keys()].map((k) => `<option value="mes:${k}" ${L.wPer === `mes:${k}` ? 'selected' : ''}>${monthTitle(k)}</option>`).join('')}</optgroup></select>`;
     const sortSel = `<select class="input sm" style="width:auto" id="wSort" aria-label="Ordenar">${Object.entries(SORTS).map(([k, l]) => `<option value="${k}" ${L.wSort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
     const chips = `<div class="seg" role="group" aria-label="Formato"><button class="btn sm ${L.wFmt === 'all' ? 'primary' : ''}" data-wfmt="all">Todos (${period.length})</button>${fmts.map((r) => `<button class="btn sm ${L.wFmt === r.f ? 'primary' : ''}" data-wfmt="${r.f}">${esc(FORMATS[r.f] || r.f)} (${r.c})</button>`).join('')}</div>`;
     const noThumb = xs.filter((x) => !okImg(x.thumbnail_url)).length;
