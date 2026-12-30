@@ -2,48 +2,23 @@
 import { esc, modal, toast, PLAT_COLOR } from '../ui/components.js';
 import { PLATFORMS, FORMATS } from '../core/analytics.js';
 import { store } from '../core/store.js';
-import { formatFor, siblings } from '../core/plan-order.js';
+import { siblings } from '../core/plan-order.js';
 import { checkPiece, isAuto, liveJob, missingPlatforms, pairAccount, planInstant, staleJob, tiktokNote, tiktokState } from '../core/publish.js';
 import { reminderOf } from './aviso.js';
 import { accName, accOf, askAuthorize, canPublish, ecTime, links, mediaHtml } from './publish.js';
 
-const ORDER = ['instagram', 'facebook', 'tiktok'];
 const plan = () => store.state.content_plan || [];
 const rowsOf = (id) => { const r = plan().find((x) => x.id === id); return r ? siblings(plan(), r) : []; };
 const dot = (p) => `<i class="dot" style="background:${PLAT_COLOR[p]}"></i>`;
 const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} y ${xs.at(-1)}` : xs[0] || '');
 
-/** Botones de red sobre la lista de cuentas (en los formularios de una pieza). */
-export function platformChips(accs) {
-  const ps = ORDER.filter((p) => accs.some((a) => a.platform === p)); if (ps.length < 2) return '';
-  return `<div class="pl-wide"><div class="qa-lab">Plataforma</div><div class="pf-row">${ps.map((p) => `<button type="button" class="pf-chip" data-pf="${p}" aria-pressed="false">${dot(p)}${PLATFORMS[p]}</button>`).join('')}</div></div>`;
-}
-/** Al tocar una red, la lista muestra solo sus cuentas y elige la que corresponde a la que ya estaba. */
-export function bindPlatforms(f, ctx, getFormat, setFormat) {
-  const sel = f.account_id, chips = [...f.querySelectorAll('[data-pf]')]; if (!sel || !chips.length) return;
-  const show = (p) => {
-    chips.forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.pf === p)));
-    for (const o of sel.options) if (o.value) o.hidden = o.disabled = !!p && accOf(o.value)?.platform !== p;
-    for (const g of sel.querySelectorAll('optgroup')) g.hidden = [...g.children].every((o) => o.hidden);
-  };
-  show(accOf(sel.value)?.platform);
-  sel.addEventListener('change', () => { const p = accOf(sel.value)?.platform; if (p) show(p); });
-  chips.forEach((c) => c.addEventListener('click', () => {
-    const p = c.dataset.pf, cur = accOf(sel.value); if (cur?.platform === p) return;
-    show(p); const free = [...sel.options].filter((o) => o.value && !o.disabled).map((o) => o.value);
-    const pick = cur ? pairAccount(ctx.state.accounts, plan(), cur, p) : null;
-    sel.value = free.includes(pick) ? pick : free.length === 1 ? free[0] : '';
-    const k = formatFor(p, getFormat()); if (k !== getFormat()) setFormat(k);
-    if (sel.value) sel.dispatchEvent(new Event('change', { bubbles: true })); else sel.focus();
-  }));
-}
-
-/** Después de guardar: pregunta por las otras redes y, si ya está aprobada, si la deja programada. */
+/** Después de guardar: si ya está aprobada, pregunta si la deja programada. Al aprobar una pieza de una sola red, ofrece las otras
+ *  (una pieza nueva no: sus redes se acaban de elegir en el formulario). */
 export async function afterSave(ctx, id, { isNew = false, approved = false, art = false }) {
   try {
     let rows = rowsOf(id); const r = rows.find((x) => x.id === id); if (!r || r.status === 'publicado') return;
     const now = approved && r.status === 'aprobado';
-    if (rows.length === 1 && (isNew || now) && store.planHas('multi_id') && await askMore(ctx, r)) { rows = rowsOf(id); ctx.rerender(); }
+    if (rows.length === 1 && now && !isNew && store.planHas('multi_id') && await askMore(ctx, r)) { rows = rowsOf(id); ctx.rerender(); }
     if (r.status === 'aprobado' && (isNew || now || art)) { await offerSchedule(rows); ctx.rerender(); }
   } catch (e) { toast('La pieza quedó guardada, pero no se pudo completar: ' + e.message, 'err'); }
 }
