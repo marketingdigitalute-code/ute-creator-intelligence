@@ -42,7 +42,7 @@ export function scopeName(state, scope) {
 export const Q_METRICS = {
   reach: { label: 'Alcance', get: (x) => x.m.reach }, interactions: { label: 'Interacciones', get: (x) => x.interactions },
   views: { label: 'Reproducciones', get: (x) => x.m.views }, saves: { label: 'Guardados', get: (x) => x.m.saves },
-  shares: { label: 'Compartidos', get: (x) => x.m.shares }, comments: { label: 'Comentarios', get: (x) => x.m.comments },
+  shares: { label: 'Compartidos', get: (x) => x.m.shares }, comments: { label: 'Comentarios', get: (x) => x.m.comments }, likes: { label: 'Me gusta', get: (x) => x.m.likes },
   idx: { label: 'Vs su promedio', get: (x) => x.idx },
 };
 

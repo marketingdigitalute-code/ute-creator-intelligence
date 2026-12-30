@@ -16,7 +16,7 @@ const med = (a) => { const v = a.filter(isNum).sort((x, y) => x - y); if (!v.len
 const okImg = (u) => u && /^(https:\/\/|data:image\/)/.test(u);
 const vs = (x) => (isNum(x.idx) ? `${x.idx >= 1 ? '+' : '−'}${fmt(Math.abs(x.idx - 1) * 100, 'int')} %` : null);
 const score = (x) => (isNum(x.idx) ? x.idx : null);
-const PERS = { p: 'El mismo periodo de Inicio', 7: 'Últimos 7 días', 30: 'Últimos 30 días', 90: 'Últimos 90 días' };
+const PERS = { p: 'El mismo periodo del Dashboard', 7: 'Últimos 7 días', 30: 'Últimos 30 días', 90: 'Últimos 90 días' };
 const addD = (d, k) => { const [y, m, dd] = d.split('-').map(Number); const x = new Date(y, m - 1, dd + k); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
 // Periodo propio de esta vista (por defecto, el del menú). "Últimos N días" termina en el último dato cargado.
 function wPeriod(ctx) { const k = ctx.local.wPer || 'p'; if (k === 'p') return ctx.p; if (k.startsWith('mes:')) return monthPeriod(k.slice(4), ctx.ref); const to = ctx.ref; return { ...ctx.p, from: addD(to, -(+k - 1)), to }; }

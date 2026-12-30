@@ -9,7 +9,6 @@ import { buildDemo } from './core/demo.js';
 import { ICONS, esc, $, $$, initTooltips, modal, toast, animateCounts } from './ui/components.js';
 import { destroyCharts, mountSparks } from './ui/charts.js';
 import { VIEWS, NAV, navFor, CREATOR_VIEWS, REDIRECT } from './views/index.js';
-import { mountQuestions } from './views/ask.js';
 import { monthCounts, monthTitle } from './core/query.js';
 import { alertBell, alertBanner, openAlerts } from './views/alerts.js';
 import { planBadge } from './views/plan.js';
@@ -153,7 +152,6 @@ function render() {
     VIEWS[app.view].after?.(el, ctx);
     declutter(el);
     filterBar(el, ctx);
-    if (app.view === 'dashboard') mountQuestions(el, ctx);
     mountSparks(el); animateCounts(el);
   } catch (e) {
     console.error(e);

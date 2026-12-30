@@ -169,25 +169,3 @@ export const askView = {
     if (q.jump) { const t = el.querySelector(q.jump); q.jump = null; if (t) setTimeout(() => t.scrollIntoView({ block: 'start' }), 60); }
   },
 };
-
-// ---------- Preguntas en Inicio ----------
-/** Dos cuentas para arrancar la comparación: las de más alcance del mes dentro de una misma red. */
-function firstPair(ctx, accs, P) {
-  const rows = rankAccounts(ctx.state, ctx.enriched, accs, P, 'reach');
-  for (const r of rows) { const o = rows.find((x) => x !== r && x.a.platform === r.a.platform); if (o) return [`a:${r.a.id}`, `a:${o.a.id}`]; }
-  return null;
-}
-export function mountQuestions(el, ctx) {
-  if (!ctx.enriched.length) return;
-  const accs = accountsWithData(ctx.state); const ym = monthCounts(ctx.enriched).keys().next().value; const mes = MONTH_NAMES[+ym.slice(5, 7) - 1];
-  const pair = firstPair(ctx, accs, monthPeriod(ym, ctx.ref));
-  const base = { ym, year: ym.slice(0, 4), a: 'all', b: '', m: 'reach', sort: 'best', n: 10, jump: null };
-  const QS = [
-    ['trophy', `¿Qué funcionó mejor en ${mes}?`, { jump: '#askBest' }], ['play', `¿Qué se publicó en ${mes}?`, { sort: 'date', jump: '#askList' }],
-    accs.length > 1 && ['star', `¿Qué cuenta fue la mejor de ${mes}?`, { jump: '#askRank' }], pair && ['compare', 'Comparar dos cuentas', { a: pair[0], b: pair[1] }],
-  ].filter(Boolean);
-  const box = document.createElement('section'); box.className = 'ask-q'; box.setAttribute('aria-label', 'Consultas rápidas');
-  box.innerHTML = `<b>¿Qué quiere saber?</b><div>${QS.map(([ic, l], i) => `<button class="btn" data-qi="${i}">${ICONS[ic] || ''}<span>${esc(l)}</span></button>`).join('')}<a href="#consulta">Otro mes o cuenta →</a></div>`;
-  box.addEventListener('click', (e) => { const b = e.target.closest('[data-qi]'); if (b) { ctx.local.ask = { ...base, ...QS[+b.dataset.qi][2] }; ctx.go('consulta'); } });
-  (el.querySelector('.page-head') || el.firstElementChild)?.after(box);
-}
