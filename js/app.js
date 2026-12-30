@@ -283,7 +283,7 @@ function setPasswordScreen(kind) {
       <div id="sperr" class="small" style="color:var(--down)"></div><button class="btn primary" type="submit">Guardar clave y entrar</button></div></form></div>`;
     $('#spf').onsubmit = async (e) => { e.preventDefault(); const a = $('#np1').value, b = $('#np2').value;
       if (a !== b) { $('#sperr').textContent = 'Las claves no coinciden.'; return; }
-      const { error } = await store.supabase.auth.updateUser({ password: a });
+      const { error } = await store.supabase.auth.updateUser({ password: a, data: { must_change_password: false } });
       if (error) { $('#sperr').textContent = error.message; return; }
       history.replaceState(null, '', location.pathname + '#dashboard'); res(); };
   });
@@ -300,6 +300,8 @@ async function boot() {
   const mode = await store.init();
   if (mode === 'supabase' && AUTH_FLOW && (await loadProfile())) await setPasswordScreen(AUTH_FLOW);
   if (mode === 'supabase' && !(await loadProfile())) await loginScreen();
+  // Clave temporal puesta por un administrador: se crea una propia antes de entrar.
+  if (mode === 'supabase' && (await store.supabase.auth.getSession()).data.session?.user?.user_metadata?.must_change_password) await setPasswordScreen('recovery');
   try { await store.load(); } catch (e) {
     document.body.innerHTML = `<div class="login"><div class="card" style="max-width:520px"><h2>No se pudo cargar la información</h2><p>${esc(e.message)}</p><p class="small muted">Revise la URL y la clave pública en js/config.js y que el esquema SQL esté creado.</p></div></div>`; return;
   }
