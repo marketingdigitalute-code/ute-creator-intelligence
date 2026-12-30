@@ -54,21 +54,23 @@ export async function endRun(db: SupabaseClient, id: string, status: string, det
 
 /** Inserta sin sobrescribir: las filas que ya existen (misma clave única) se ignoran. */
 /** Copia la miniatura de la red al bucket público "thumbs" (las URLs de Meta caducan en días).
+ *  Devuelve true si intentó copiarla y false si no hacía falta (así las ya guardadas no gastan el cupo de cada corrida).
  *  Solo la primera vez por publicación; si falla, se deja la URL original y no se rompe la sincronización. */
-export async function persistThumb(db: SupabaseClient, dedupeKey: string, src: string | null | undefined) {
-  if (!src) return;
+export async function persistThumb(db: SupabaseClient, dedupeKey: string, src: string | null | undefined): Promise<boolean> {
+  if (!src) return false;
   const { data: p } = await db.from('posts').select('id,thumbnail_url').eq('dedupe_key', dedupeKey).single();
-  if (!p || String(p.thumbnail_url || '').includes('/storage/v1/object/public/thumbs/')) return;
+  if (!p || String(p.thumbnail_url || '').includes('/storage/v1/object/public/thumbs/')) return false;
   try {
-    const r = await fetch(src); if (!r.ok) return;
+    const r = await fetch(src); if (!r.ok) return true;
     const type = r.headers.get('content-type') || 'image/jpeg'; const bytes = new Uint8Array(await r.arrayBuffer());
-    if (bytes.length > 600_000) return; // una miniatura no debería pesar más; se evita llenar el almacenamiento
+    if (bytes.length > 600_000) return true; // una miniatura no debería pesar más; se evita llenar el almacenamiento
     const path = `${p.id}.${type.includes('png') ? 'png' : type.includes('webp') ? 'webp' : 'jpg'}`;
     const up = await db.storage.from('thumbs').upload(path, bytes, { contentType: type, upsert: true, cacheControl: '31536000' });
-    if (up.error) return;
+    if (up.error) return true;
     const url = db.storage.from('thumbs').getPublicUrl(path).data.publicUrl;
     await db.from('posts').update({ thumbnail_url: url }).eq('id', p.id);
   } catch { /* se conserva la URL original */ }
+  return true;
 }
 /** Foto del DÍA EN CURSO: se reemplaza en cada corrida del mismo día (las cifras siguen creciendo).
  *  Las fotos de días anteriores nunca se tocan: el historial sigue siendo de solo inserción. */
