@@ -3,7 +3,6 @@ import { esc, modal, toast, confirmBox, ICONS, PLAT_COLOR } from '../ui/componen
 import { FORMATS, PLATFORMS } from '../core/analytics.js';
 import { store } from '../core/store.js';
 import { siblings } from '../core/plan-order.js';
-import { isAuto } from '../core/publish.js';
 import { accName, accOf, ecTime, links, mediaHtml } from './publish.js';
 
 const plan = () => store.state.content_plan || [];
@@ -61,18 +60,19 @@ export async function setReminder(rows, on) {
 }
 
 // ---------- Pieza lista para publicar (se abre al tocar el aviso) ----------
-const APP = { instagram: ['Instagram', 'https://www.instagram.com/'], facebook: ['Facebook', 'https://www.facebook.com/'] };
+const APP = { instagram: ['Instagram', 'https://www.instagram.com/'], facebook: ['Facebook', 'https://www.facebook.com/'], tiktok: ['TikTok', 'https://www.tiktok.com/'] };
+const y = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} y ${xs.at(-1)}` : xs[0]);
 const ext = (t) => ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'video/quicktime': 'mov' }[t] || 'mp4');
 export async function openReady(id, after) {
   document.querySelector('.av-ready')?.closest('.overlay')?.remove();
   const r = plan().find((x) => x.id === id); if (!r) { toast('Esta pieza ya no está en el calendario.', 'err'); return; }
-  const rows = siblings(plan(), r).filter((x) => isAuto(x.platform) && (x.id === id || reminderOf(x.id))); const story = r.format === 'historia'; const copy = story ? '' : (r.copy || '').trim(); const media = r.media || [];
+  const rows = siblings(plan(), r).filter((x) => APP[x.platform] && (x.id === id || (reminderOf(x.id) && x.status !== 'publicado'))); const story = r.format === 'historia'; const copy = story ? '' : (r.copy || '').trim(); const media = r.media || [];
   const nets = [...new Set(rows.map((x) => APP[x.platform][0]))];
   const m = modal(`<div class="av-ready"><div class="modal-head"><div><h2>${esc(r.title)}</h2><p class="small muted">${esc(FORMATS[r.format] || '')} · ${ecTime(`${r.planned_date}T${r.planned_time || '00:00'}:00-05:00`)}</p></div><button class="btn ghost" data-close aria-label="Cerrar">✕</button></div>
     <div class="pb-who">${rows.map((x) => `<div style="--pc:${PLAT_COLOR[x.platform]}"><small>${PLATFORMS[x.platform]}</small><b>${esc(accOf(x.account_id)?.handle || '')}</b></div>`).join('')}</div>
     <div class="pb-ms is-one" id="avM"></div>${copy ? `<div class="pb-cap">${esc(copy)}</div>` : ''}
     <button class="btn primary av-go" id="avGo" disabled>Preparando el archivo…</button>
-    <ol class="av-steps"><li>Elija <b>${nets[0]}</b>${story ? ' › <b>Historia</b>' : ' › <b>Publicación</b>'} y revise que sea la cuenta de arriba.</li><li>Ponga la <b>música</b>${copy ? ' y <b>pegue el copy</b> (ya está copiado)' : ''}.</li><li>Publique y vuelva aquí${nets[1] ? ` para repetirlo en <b>${nets[1]}</b>` : ''}.</li></ol>
+    <ol class="av-steps"><li>Elija <b>${nets[0]}</b>${story ? ' › <b>Historia</b>' : nets[0] === 'TikTok' ? '' : ' › <b>Publicación</b>'} y revise que sea la cuenta de arriba.</li><li>Ponga la <b>música</b>${copy ? ' y <b>pegue el copy</b> (ya está copiado)' : ''}.</li><li>Publique y vuelva aquí${nets[1] ? ` para repetirlo en <b>${y(nets.slice(1))}</b>` : ''}.</li></ol>
     <div class="row av-more">${copy ? '<button class="btn sm" id="avCopy">Copiar copy</button>' : ''}<button class="btn sm" id="avDown" disabled>Descargar</button></div>
     <button class="btn av-go" id="avDone">Ya la publiqué</button></div>`);
   const q = (s) => m.el.querySelector(s); const clip = async (say) => { try { await navigator.clipboard.writeText(copy); if (say) toast('Copy copiado', 'ok'); } catch { if (say) toast('No se pudo copiar. Selecciónelo a mano.', 'err'); } };
