@@ -13,6 +13,7 @@ import { mountQuestions } from './views/ask.js';
 import { monthCounts, monthTitle } from './core/query.js';
 import { alertBell, alertBanner, openAlerts } from './views/alerts.js';
 import { planBadge } from './views/plan.js';
+import { loadDashSel } from './views/faculties.js';
 import { pendingCount } from './views/comments.js';
 import { watchVersion } from './core/fresh.js';
 import { canRemind, initAvisos, openReady, openSetup } from './views/aviso.js';
@@ -308,6 +309,7 @@ async function boot() {
   await initAvisos().catch(() => {});
   const saved = await store.getMeta('filters'); if (saved) Object.assign(app.filters, saved);
   app.filters.format ??= 'all'; app.filters.funnel ??= 'all';
+  await loadDashSel(app.local);
   shell();
   store.onChange(() => { app.enrichedCache = null; });
   if (mode === 'local' && !store.state.posts.length && !store.state.account_snapshots.length && !(await store.getMeta('first_run_done'))) {

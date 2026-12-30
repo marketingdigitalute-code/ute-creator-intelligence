@@ -28,7 +28,7 @@ export const VIEWS = { consulta: askView, inicio: start, resumen: execSummary, e
 
 export const NAV = [
   { group: '', items: [
-    { id: 'dashboard', label: 'Inicio', icon: 'home' }, { id: 'publicaciones', label: 'Publicaciones', icon: 'play' }, { id: 'comentarios', label: 'Comentarios', icon: 'bell' },
+    { id: 'dashboard', label: 'Dashboard', icon: 'chart' }, { id: 'publicaciones', label: 'Publicaciones', icon: 'play' }, { id: 'comentarios', label: 'Comentarios', icon: 'bell' },
     { id: 'consulta', label: 'Consulta rápida', icon: 'compare' }, { id: 'contenido', label: 'Rankings', icon: 'trophy' }, { id: 'insights', label: 'Recomendaciones', icon: 'bulb' },
     { id: 'calendario', label: 'Calendario', icon: 'calendar' }, { id: 'planificacion', label: 'Planificación', icon: 'file' }, { id: 'metas', label: 'Metas', icon: 'flag' }] },
   { group: 'Equipo', items: [{ id: 'creadores', label: 'Creadores', icon: 'star' }, { id: 'etiquetar', label: 'Etiquetar publicaciones', icon: 'tag' }] },
@@ -44,6 +44,6 @@ export const REDIRECT = { inicio: 'dashboard', resumen: 'dashboard' };
 // Rol "creador": solo ve lo suyo (los datos ya vienen filtrados por la base, RLS) y solo estas secciones.
 export const CREATOR_VIEWS = new Set(['consulta', 'dashboard', 'publicaciones', 'dia', 'contenido', 'insights', 'calendario', 'planificacion', 'comentarios', 'etiquetar']);
 export const navFor = (role) => (role !== 'creador' ? NAV : [{ group: '', items: [
-  { id: 'dashboard', label: 'Mi inicio', icon: 'home' }, { id: 'publicaciones', label: 'Mis publicaciones', icon: 'play' }, { id: 'comentarios', label: 'Comentarios', icon: 'bell' },
+  { id: 'dashboard', label: 'Mi dashboard', icon: 'chart' }, { id: 'publicaciones', label: 'Mis publicaciones', icon: 'play' }, { id: 'comentarios', label: 'Comentarios', icon: 'bell' },
   { id: 'consulta', label: 'Consulta rápida', icon: 'compare' }, { id: 'contenido', label: 'Rankings', icon: 'trophy' }, { id: 'insights', label: 'Recomendaciones', icon: 'bulb' }, { id: 'calendario', label: 'Calendario', icon: 'calendar' },
   { id: 'planificacion', label: 'Planificación', icon: 'file' }, { id: 'etiquetar', label: 'Etiquetar mis publicaciones', icon: 'tag' }] }]);
