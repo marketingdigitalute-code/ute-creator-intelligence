@@ -10,9 +10,10 @@ import { store } from '../core/store.js';
 import { firstSlot, isAuto, needList, planInstant, scheduledOf, slots } from '../core/publish.js';
 import { byPlan, siblings, collapse, formatFor, placeInDay } from '../core/plan-order.js';
 import { enableDrag } from '../ui/dragcal.js';
-import { bindQueue, canPublish, ecTime, mountPublish, pieceMenu, whoHtml, queueHtml, refreshJobs, updateNotice, watchPublish } from './publish.js';
+import { bindQueue, canPublish, ecTime, mountPublish, pieceMenu, queueHtml, refreshJobs, updateNotice, watchPublish } from './publish.js';
 import { canRemind, deviceNotice, remindedOf, setReminder } from './aviso.js';
-import { afterSave, bindPlatforms, platformChips, automate } from './platforms.js';
+import { afterSave, automate } from './platforms.js';
+import { mountPicker, pickerState } from '../ui/account-picker.js';
 
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const pad = (n) => String(n).padStart(2, '0');
@@ -225,14 +226,11 @@ export const planView = {
     el.querySelector('#plPresent')?.addEventListener('click', () => present(ctx));
     el.querySelector('#plDoc')?.addEventListener('click', () => approvalDoc(ctx, monthRows()));
     if (L.plOpen) { const r = (s.content_plan || []).find((x) => x.id === L.plOpen); L.plOpen = null; if (r) setTimeout(() => openEditor(ctx, r)); }
-    if (L.plTab === 'cal') enableDrag(el, async (id, date, beforeId) => {
-      const all = s.content_plan || []; const r = all.find((x) => x.id === id); if (!r) return;
-      if (date !== r.planned_date && date < today()) { toast('Ese día ya pasó. Muévala a hoy o a una fecha futura.'); return; }
-      const sameDay = r.planned_date === date;
-      const patches = placeInDay(all, planned(ctx).filter((x) => x.planned_date === date), id, date, beforeId); if (!patches.length) return;
-      if (sameDay && !store.planHas('sort_order')) { toast('Para guardar el orden dentro del día falta activar un cambio en la base de datos (plan-multicuenta.sql).'); return; }
-      try { await store.movePlans(patches); if (!sameDay) toast(`Movida al ${dshort(date)}`); } catch (err) { toast('No se pudo mover: ' + err.message); }
-      ctx.rerender();
+    if (L.plTab === 'cal') enableDrag(el, {
+      onMonth: shift,
+      months: () => { const m = Number(L.plMonth.slice(5, 7)) - 1; return [MONTHS[(m + 11) % 12], MONTHS[(m + 1) % 12]]; },
+      label: (date, pos) => [`${WEEKDAYS[weekdayOf(date)]} ${dshort(date)}`, pos, date < today() ? 'ya pasó' : ''].filter(Boolean).join(' · '),
+      onDrop: (id, date, beforeId) => movePiece(ctx, id, date, beforeId),
     });
     el.addEventListener('click', async (e) => {
       const tb = e.target.closest('[data-pltab]'); if (tb) { L.plTab = tb.dataset.pltab; ctx.rerender(); return; }
@@ -279,6 +277,27 @@ export const planView = {
     });
   },
 };
+
+/** Mueve una pieza en el calendario. Se ve de inmediato, se guarda por detrás y se puede deshacer. */
+async function movePiece(ctx, id, date, beforeId) {
+  const L = ctx.local, all = ctx.state.content_plan || []; const r = all.find((x) => x.id === id); if (!r) return;
+  if (date !== r.planned_date && date < today()) { toast('Ese día ya pasó. Muévala a hoy o a una fecha futura.'); return; }
+  const sameDay = r.planned_date === date;
+  const patches = placeInDay(all, planned(ctx).filter((x) => x.planned_date === date), id, date, beforeId); if (!patches.length) return;
+  if (sameDay && !store.planHas('sort_order')) { toast('Para guardar el orden dentro del día falta activar un cambio en la base de datos (plan-multicuenta.sql).'); return; }
+  const locked = !sameDay && !isStaffUser() && siblings(all, r).some((x) => ['aprobado', 'publicado'].includes(x.status));
+  if (locked && !(await confirmBox('Mover una pieza aprobada', `<b>${esc(r.title)}</b> ya está aprobada. Si la pasa al ${dshort(date)}, marketing tendrá que revisarla otra vez.`, 'Mover y enviar a revisión'))) return;
+  const undo = patches.map((p) => { const o = all.find((x) => x.id === p.id); return { id: p.id, ...('planned_date' in p ? { planned_date: o.planned_date } : {}), ...('sort_order' in p ? { sort_order: o.sort_order ?? null } : {}) }; });
+  const save = async (ps, d) => {
+    const saving = store.movePlans(ps); if (!d.startsWith(L.plMonth)) L.plMonth = d.slice(0, 7); ctx.rerender();
+    try { await saving; return true; } catch (err) { ctx.rerender(); document.querySelector('.toast.pl-undo')?.remove(); toast(`No se pudo guardar el cambio: ${err.message}. La pieza volvió a su lugar.`, 'err'); return false; }
+  };
+  const saved = save(patches, date);
+  document.querySelector('.toast.pl-undo')?.remove(); toast(sameDay ? 'Orden actualizado' : locked ? `Movida al ${dshort(date)} y enviada a revisión` : `Movida al ${dshort(date)}`, 'pl-undo');
+  if (locked) return; // deshacer no devolvería la aprobación
+  const t = document.querySelector('.toast.pl-undo'); const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Deshacer'; t.append(b);
+  b.onclick = async () => { t.remove(); if (await saved && await save(undo, r.planned_date)) toast('Listo, quedó como estaba'); };
+}
 
 /** Guía paso a paso (visible, se puede ocultar). Marca lo hecho y resalta el siguiente paso. */
 const guideOff = () => { try { return localStorage.getItem('uteci:plGuide') === 'off'; } catch { return false; } };
@@ -370,11 +389,11 @@ function calendarTab(ctx, rows, accs) {
   for (let i = 0; i < first; i++) cells.push('<div class="cal-cell off"></div>');
   for (let d = 1; d <= last; d++) {
     const key = `${ym}-${pad(d)}`; const xs = byDay.get(key) || [];
-    cells.push(`<div class="cal-cell pl-cell ${key === today() ? 'ref' : ''} ${key < today() ? 'past' : ''}" data-newday="${key}"><div class="cal-d"><b>${d}</b><button class="pl-add" data-newday="${key}" title="Planificar en este día" aria-label="Planificar el ${d}">+</button></div>${collapse(xs).map((r) => card(r, s, comp)).join('')}</div>`);
+    cells.push(`<div class="cal-cell pl-cell ${key === today() ? 'ref' : ''} ${key < today() ? 'past' : ''}" data-newday="${key}"><div class="cal-d"><b data-wd="${WEEKDAYS[weekdayOf(key)]}">${d}</b><button class="pl-add" data-newday="${key}" title="Planificar en este día" aria-label="Planificar el ${d}">+</button></div>${collapse(xs).map((r) => card(r, s, comp)).join('')}</div>`);
   }
   const sugAccs = (L.plAcc ? accs.filter((a) => a.id === L.plAcc) : accs.filter((a) => !L.plUnit || a.unit_id === L.plUnit)).slice(0, 6);
   const sug = sugAccs.map((a) => ({ a, b: bestHours(ctx, a.id) })).filter((x) => x.b.hours.length);
-  return `${fmtLegend(collapse(rows))}<p class="small muted keep pl-draghint">Arrastre una pieza para cambiarla de día o ponerla encima de otra. En el celular, manténgala presionada y muévala.</p><div class="cal pl-cal">${WEEKDAYS.map((w) => `<div class="cal-h">${w}</div>`).join('')}${cells.join('')}</div>
+  return `${fmtLegend(collapse(rows))}<p class="small muted keep pl-draghint"><span class="dh-m">Arrastre una pieza a otro día o entre dos piezas para ordenarlas. Para otro mes, llévela al nombre del mes que aparece arriba. Con teclado: Alt + flechas.</span><span class="dh-t">Mantenga presionada una pieza y muévala a otro día o entre dos piezas.</span></p><div class="cal pl-cal">${WEEKDAYS.map((w) => `<div class="cal-h">${w}</div>`).join('')}${cells.join('')}</div>
     <p class="small muted pl-legend">Marcas en piezas vencidas: ${['cumplido', 'atrasado', 'no_cumplido'].map((k) => `<span><i class="pl-c" style="--cc:${COMP[k][1]}">${COMP[k][2]}</i> ${COMP[k][0]}</span>`).join(' ')}</p>
     <div class="card dcard" style="margin-top:14px"><h3>Horarios sugeridos por cuenta</h3>
       ${sug.length ? `<div class="pl-sug">${sug.map(({ a, b }) => `<div><div><span class="dot" style="background:${PLAT_COLOR[a.platform]}"></span> <b>${esc(a.handle)}</b> <span class="small muted">${PLATFORMS[a.platform]}</span></div>
@@ -465,23 +484,19 @@ function complianceTab(ctx, rows) {
 }
 
 /** Formulario de una pieza, con el flujo de revisión según el rol. */
-/** Multicuenta: casillas con las demás cuentas donde sale la misma publicación. */
-function multiHtml(accs, mainId, extra) {
-  const u = accs.find((a) => a.id === mainId)?.unit_id; const first = (a) => (extra.includes(a.id) ? 0 : u && a.unit_id === u ? 1 : 2);
-  const xs = accs.filter((a) => a.id !== mainId).sort((a, b) => first(a) - first(b)); if (!xs.length) return '<div class="ml-box pl-wide" hidden></div>';
-  return `<details class="ml-box pl-wide" ${extra.length ? 'open' : ''}><summary>Publicar también en otra cuenta</summary><div>
-    ${xs.map((a) => `<label class="ml-i"><input type="checkbox" data-multi="${esc(a.id)}" ${extra.includes(a.id) ? 'checked' : ''}><i class="dot" style="background:${PLAT_COLOR[a.platform]}"></i>${esc(accLabel(a))}</label>`).join('')}</div></details>`;
-}
-const readMulti = (f) => [...f.querySelectorAll('[data-multi]:checked')].map((c) => c.dataset.multi);
+/** Las demás cuentas marcadas, sin la principal. */
+const readMulti = (f) => [...f.querySelectorAll('[data-multi]:checked')].map((c) => c.dataset.multi).filter((id) => id !== f.account_id.value);
+/** Con qué facultad se abre el selector: la filtrada, la última usada o la que más planifica el creador. */
+const pickHint = (ctx, cr) => ({ accountId: ctx.local.plAcc, unitId: ctx.local.plUnit, lastId: ctx.local.plLastG, creatorId: cr, plan: ctx.state.content_plan || [] });
 
 /** Alta rápida (pensada para el creador): día ya elegido, pocos campos, sin hora. Permite apilar varias piezas el mismo día. */
 function quickAdd(ctx, date, extra = {}) {
   if (date < today()) { toast('Ese día ya pasó. Elija hoy o una fecha futura.'); return; }
   const s = ctx.state, L = ctx.local;
-  const accs = myAccounts(ctx).filter((a) => !L.plUnit || a.unit_id === L.plUnit);
+  const accs = myAccounts(ctx);
   const cr = extra.creator_id ?? (isStaffUser() ? L.plCr || '' : store.user.creator_id || '');
   const fmts = ['reel', 'carrusel', 'historia', 'imagen', 'video', 'tiktok'];
-  let f0 = { extra: [], format: 'reel', topic: '', account_id: L.plAcc || (accs.length === 1 ? accs[0].id : '') };
+  let f0 = { format: 'reel', topic: '' }; const pk = pickerState(accs, s.units, pickHint(ctx, cr));
   let dirty = false;
   const m = modal('', { guard: () => !dirty || confirm('Tiene una pieza sin guardar. ¿Salir sin guardar?') });
   const [y, mo, d] = date.split('-').map(Number);
@@ -491,7 +506,7 @@ function quickAdd(ctx, date, extra = {}) {
     m.el.innerHTML = `<div class="modal-head"><h2>${WEEKDAYS[weekdayOf(date)]} ${d} de ${MONTHS[mo - 1]}</h2><button class="btn ghost" data-close aria-label="Cerrar">${ICONS.x}</button></div>
       ${dayRows.length ? `<div class="qa-day"><div class="small muted">Ya en este día</div>${collapse(dayRows).map((r) => `<div class="qa-item" data-qopen="${esc(r.id)}" role="button" tabindex="0"><b>${esc(FORMATS[r.format] || '')}</b> “${esc(r.title)}”${r.topic ? ` <span class="pill">${esc(r.topic)}</span>` : ''}</div>`).join('')}</div>` : ''}
       <form class="qa-form" id="qaForm">
-        ${accs.length > 1 ? `${platformChips(accs)}<label>Cuenta <select class="input" name="account_id" required><option value="">Elegir…</option>${accs.map((a) => `<option value="${esc(a.id)}" ${f0.account_id === a.id ? 'selected' : ''}>${esc(accLabel(a))}</option>`).join('')}</select></label>${multiHtml(accs, f0.account_id, f0.extra)}` : ''}
+        <div class="ac" id="qaAcc"></div>
         <label><span>Pilar <span class="muted small">(opcional)</span></span><input class="input" name="topic" maxlength="60" value="${esc(f0.topic)}" placeholder="Escriba el pilar, ej.: Vida universitaria">
           ${used.length ? `<span class="qa-chips">${used.map((t) => `<button type="button" class="pill ${f0.topic === t ? 'p-hi' : ''}" data-qtopic="${esc(t)}">${esc(t)}</button>`).join('')}</span>` : ''}</label>
         <div><div class="qa-lab">Formato</div><span class="qa-chips">${fmts.map((k) => `<button type="button" class="pill ${f0.format === k ? 'p-hi' : ''}" data-qfmt="${k}">${fcode(k)} ${FORMATS[k]}</button>`).join('')}</span></div>
@@ -505,20 +520,19 @@ function quickAdd(ctx, date, extra = {}) {
       </form>`;
     const f = m.el.querySelector('#qaForm');
     m.el.querySelectorAll('[data-qtopic]').forEach((b) => b.addEventListener('click', () => { f.topic.value = b.dataset.qtopic; m.el.querySelectorAll('[data-qtopic]').forEach((x) => x.classList.toggle('p-hi', x === b)); }));
-    m.el.querySelectorAll('[data-qfmt]').forEach((b) => b.addEventListener('click', () => { f0.format = b.dataset.qfmt; m.el.querySelectorAll('[data-qfmt]').forEach((x) => x.classList.toggle('p-hi', x === b)); }));
+    m.el.querySelectorAll('[data-qfmt]').forEach((b) => b.addEventListener('click', () => { f0.format = b.dataset.qfmt; m.el.querySelectorAll('[data-qfmt]').forEach((x) => x.classList.toggle('p-hi', x === b)); picker.refresh(); }));
     f.addEventListener('input', () => { dirty = true; });
-    bindPlatforms(f, ctx, () => f0.format, (k) => f.querySelector(`[data-qfmt="${k}"]`)?.click());
-    f.account_id?.addEventListener('change', () => { f0.extra = readMulti(f); f0.account_id = f.account_id.value; f.querySelector('.ml-box').outerHTML = multiHtml(accs, f0.account_id, f0.extra); });
+    const picker = mountPicker(m.el.querySelector('#qaAcc'), pk, { format: () => f0.format, onChange: () => {} });
     m.el.querySelectorAll('[data-qopen]').forEach((b) => b.addEventListener('click', () => { const r = (s.content_plan || []).find((x) => x.id === b.dataset.qopen); if (r) { dirty = false; m.close(); openEditor(ctx, r); } }));
     const row = () => {
-      const acc = s.accounts.find((a) => a.id === (f.account_id ? f.account_id.value : f0.account_id));
-      return { title: f.title.value.trim(), topic: f.topic.value.trim() || null, objective: f.objective.value.trim() || null, idea: f.idea.value.trim() || null, script: f.script.value.trim() || null, copy: f.copy.value.trim() || null, format: f0.format, planned_date: date, planned_time: null,
+      const acc = s.accounts.find((a) => a.id === f.account_id.value);
+      return { title: f.title.value.trim(), topic: f.topic.value.trim() || null, objective: f.objective.value.trim() || null, idea: f.idea.value.trim() || null, script: f.script.value.trim() || null, copy: f.copy.value.trim() || null, format: formatFor(acc?.platform, f0.format), planned_date: date, planned_time: null,
         account_id: acc?.id || '', platform: acc?.platform || '', unit_id: acc?.unit_id || null, status: 'idea', creator_id: cr || null, calendar: L.plCal || '' };
     };
     const save = async () => {
       if (!f.reportValidity()) return null;
-      const r = row(); if (!r.account_id) { toast(accs.length ? 'Elija la cuenta' : 'No tiene cuentas asignadas: pida a marketing que le asigne una'); return null; }
-      try { const extra = readMulti(f); const { id, failed } = await store.savePlanMulti(r, extra); if (failed.length) toast('Guardada, pero no en todas las cuentas. ' + failed.join(' · ')); dirty = false; f0 = { ...f0, extra, topic: r.topic || '', account_id: r.account_id }; L.plMonth = date.slice(0, 7); return id; } catch (err) { toast('No se pudo guardar: ' + err.message); return null; }
+      const r = row(); if (!r.account_id) { toast(accs.length ? 'Elija dónde se publica' : 'No tiene cuentas asignadas: pida a marketing que le asigne una'); return null; }
+      try { const extra = readMulti(f); const { id, failed } = await store.savePlanMulti(r, extra); if (failed.length) toast('Guardada, pero no en todas las cuentas. ' + failed.join(' · ')); dirty = false; L.plLastG = pk.group; f0 = { ...f0, topic: r.topic || '' }; L.plMonth = date.slice(0, 7); return id; } catch (err) { toast('No se pudo guardar: ' + err.message); return null; }
     };
     f.addEventListener('submit', async (e) => { e.preventDefault(); const id = await save(); if (id) { toast('Guardado'); m.close(); ctx.rerender(); afterSave(ctx, id, { isNew: true }); } });
     m.el.querySelector('#qaAnother').onclick = async () => { if (await save()) { toast('Guardado. Agregue la siguiente.'); ctx.rerender(); draw(); m.el.querySelector('[name=title]')?.focus(); } };
@@ -533,10 +547,10 @@ function openEditor(ctx, r0) {
   const s = ctx.state, L = ctx.local;
   const accs = myAccounts(ctx);
   const isNew = !r0.id;
-  const r = { status: 'idea', platform: '', format: 'reel', planned_time: '', title: '', topic: '', objective: '', idea: '', copy: '', script: '', funnel_stage: '', account_id: L.plAcc || (accs.length === 1 ? accs[0].id : ''), creator_id: store.user.creator_id || '', ...r0 };
+  const r = { status: 'idea', platform: '', format: 'reel', planned_time: '', title: '', topic: '', objective: '', idea: '', copy: '', script: '', funnel_stage: '', account_id: '', creator_id: store.user.creator_id || '', ...r0 };
   const sib0 = isNew ? [] : siblings(s.content_plan || [], r0).filter((x) => x.id !== r0.id);
-  let extra = r._extra || sib0.map((x) => x.account_id); delete r._extra;
-  const orig = { ...r };
+  let extra = r._extra || sib0.map((x) => x.account_id); const pk = pickerState(accs, s.units, { ...pickHint(ctx, r.creator_id || (isStaffUser() ? L.plCr : '')), ...(isNew && !r._extra ? {} : { on: [r.account_id, ...extra].filter(Boolean), main: r.account_id }), kept: isNew ? [] : [r0, ...sib0].map((x) => x.account_id) }); delete r._extra;
+  const orig = { ...r }; const had = isNew ? [] : [orig, ...sib0]; // la pieza en cada cuenta, como estaba al abrir
   if (!r.platform && r.account_id) r.platform = s.accounts.find((a) => a.id === r.account_id)?.platform || '';
   const isStaff = isStaffUser();
   const locked = false; // La aprobación es presencial: editar una pieza aprobada no la devuelve a ninguna bandeja.
@@ -560,11 +574,8 @@ function openEditor(ctx, r0) {
     ${cc && comp.k !== 'programado' ? `<div class="pl-note" style="border-color:${cc[1]}"><b style="color:${cc[1]}">${cc[0]}${comp.k === 'atrasado' ? ` · ${comp.late} día${comp.late > 1 ? 's' : ''} tarde` : ''}</b>${comp.post ? `<p>Publicación encontrada: ${dshort(comp.post.published_at)} ${esc(comp.post.published_time || '')}${comp.hourDiff ? ` (${comp.hourDiff > 0 ? '+' : ''}${comp.hourDiff} h frente a lo planeado)` : ''} · ${esc((comp.post.title || '').slice(0, 80))} ${comp.post.url && /^https?:\/\//.test(comp.post.url) ? `<a href="${esc(comp.post.url)}" target="_blank" rel="noopener">ver ↗</a>` : ''}</p>` : ''}</div>` : ''}
     <form class="pl-form" id="plForm">
       <label class="pl-wide"><span class="ed-l">${ICONS.flag} Título <i>interno</i></span><input class="input ed-t" name="title" required maxlength="140" value="${esc(r.title)}" placeholder="Ej.: Un día en el laboratorio"></label>
-      <div class="pl-wide" id="plWho"></div>
-      ${platformChips(accs)}
-      <label>Cuenta <select class="input" name="account_id" required><option value="">Elegir…</option>${s.units.filter((u) => accs.some((x) => x.unit_id === u.id)).map((u) => `<optgroup label="${esc(unitName(s, u.id))}">${accs.filter((x) => x.unit_id === u.id).map((x) => `<option value="${esc(x.id)}" ${r.account_id === x.id ? 'selected' : ''}>${esc(accLabel(x))}</option>`).join('')}</optgroup>`).join('')}${accs.filter((x) => !x.unit_id).map((x) => `<option value="${esc(x.id)}" ${r.account_id === x.id ? 'selected' : ''}>${esc(accLabel(x))}</option>`).join('')}</select></label>
+      <div class="pl-wide ac" id="plAcc2"></div>
       <label>Tipo <select class="input" name="format">${Object.entries(FORMATS).map(([k, l]) => `<option value="${k}" ${r.format === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      ${multiHtml(accs, r.account_id, extra)}
       <div class="pl-wide ed-2"><div id="plArt"></div><div class="ed-c">
         <label><span class="ed-l">${ICONS.file} Copy <i><span id="plCount">${(r.copy || '').length}</span>/<span id="plMax">${max}</span></i></span><textarea class="input" name="copy" rows="7" maxlength="${max}" placeholder="${r.format === 'historia' ? 'Las historias salen sin copy' : 'Se publica tal cual lo escriba aquí'}">
 ${esc(r.copy || '')}</textarea></label>
@@ -587,13 +598,12 @@ ${esc(r.copy || '')}</textarea></label>
         ${send ? `<button type="button" class="btn primary" id="plSend">${orig.status === 'cambios' ? 'Guardar y reenviar a revisión' : 'Guardar y enviar a revisión'}</button>` : ''}</div>
     </form>`;
     const f = m.el.querySelector('#plForm');
+    const picker = mountPicker(m.el.querySelector('#plAcc2'), pk, { format: () => f.format.value, onChange: (main) => { dirty = true; sync(); if (main) { draw(); return; } f.copy.maxLength = maxOf(); m.el.querySelector('#plMax').textContent = maxOf(); } });
     const cur = () => ({ ...r, ...Object.fromEntries(new FormData(f)), platform: s.accounts.find((x) => x.id === f.account_id.value)?.platform || r.platform });
     mountPublish(m.el.querySelector('#plPub'), { r, form: f, turnOn: canProg ? () => turnOn() : null, remind: canProg && canRemind() ? (...a) => remind(...a) : null, art: m.el.querySelector('#plArt'), now: cur, redraw: () => { if (m.el.isConnected) { sync(); draw(); } }, saved: () => (isNew ? null : (ctx.state.content_plan || []).find((x) => x.id === orig.id)), isDirty: () => dirty, touch: () => { dirty = true; } });
-    const sync = () => { extra = readMulti(f).filter((id) => id !== f.account_id.value); const fd = new FormData(f); for (const [k, v] of fd.entries()) r[k] = v; r.platform = s.accounts.find((x) => x.id === r.account_id)?.platform || r.platform; };
+    const sync = () => { extra = readMulti(f); const fd = new FormData(f); for (const [k, v] of fd.entries()) r[k] = v; r.platform = s.accounts.find((x) => x.id === r.account_id)?.platform || r.platform; };
     // El post en cada cuenta elegida, tal como está el formulario.
-    const drafted = () => { const x = cur(); const all = [x, ...readMulti(f).filter((id) => id !== x.account_id).map((id) => { const a = s.accounts.find((y) => y.id === id); return { ...x, id: sib0.find((y) => y.account_id === id)?.id, account_id: id, platform: a.platform, format: formatFor(a.platform, x.format) }; })]; return all; };
-    const who = () => { m.el.querySelector('#plWho').innerHTML = f.account_id.value ? whoHtml(drafted()) : '<p class="small pb-no">Elija la cuenta.</p>'; };
-    who(); f.addEventListener('change', who);
+    const drafted = () => { const x = cur(); return [x.account_id, ...readMulti(f)].filter(Boolean).map((id, i) => { const a = s.accounts.find((y) => y.id === id); return { ...x, id: had.find((y) => y.account_id === id)?.id || (i ? undefined : r.id), account_id: id, platform: a.platform, format: formatFor(a.platform, x.format) }; }); };
     // El reloj solo ofrece desde 5 minutos en adelante. Una pieza vieja conserva su fecha mientras no se la cambie.
     const [hh, mm] = [m.el.querySelector('#plH'), m.el.querySelector('#plM')]; const h12 = (h) => `${+h % 12 || 12} ${+h < 12 ? 'a. m.' : 'p. m.'}`;
     const times = () => {
@@ -611,16 +621,13 @@ ${esc(r.copy || '')}</textarea></label>
     };
     const pick = () => { f.planned_time.value = hh.value ? `${hh.value}:${mm.value || '00'}` : ''; times(); };
     times(); f.planned_date.addEventListener('change', times); hh.addEventListener('change', pick); mm.addEventListener('change', pick);
-    bindPlatforms(f, ctx, () => f.format.value, (k) => { f.format.value = k; });
-    f.account_id.addEventListener('change', () => { sync(); draw(); });
-    f.format.addEventListener('change', () => { sync(); draw(); });
-    f.querySelector('.ml-box').addEventListener('change', () => { sync(); f.copy.maxLength = maxOf(); m.el.querySelector('#plMax').textContent = maxOf(); });
+    f.format.addEventListener('change', () => { picker.refresh(); sync(); draw(); });
     f.copy.addEventListener('input', () => { m.el.querySelector('#plCount').textContent = f.copy.value.length; });
     m.el.querySelectorAll('[data-hour]').forEach((bt) => bt.addEventListener('click', () => { f.planned_time.value = bt.dataset.hour; dirty = true; times(); f.dispatchEvent(new Event('change')); }));
     m.el.querySelectorAll('[data-pillar]').forEach((bt) => bt.addEventListener('click', () => { f.topic.value = bt.dataset.pillar; dirty = true; m.el.querySelectorAll('[data-pillar]').forEach((x) => x.classList.toggle('p-hi', x === bt)); }));
     m.el.querySelector('#plTpl')?.addEventListener('click', () => { f.script.value = (f.script.value ? f.script.value + '\n\n' : '') + GUION.replace(/\n\n/g, '\n'); f.script.focus(); });
     m.el.querySelector('#plDel')?.addEventListener('click', async () => {
-      if (!(await confirmBox('Eliminar pieza', `Se eliminará "${esc(r.title)}" de la planificación${sib0.length ? ` en sus <b>${sib0.length + 1} cuentas</b>. Para quitarla de una sola, cancele y desmarque esa cuenta` : ''}. No afecta publicaciones ni métricas.`, 'Eliminar', true))) return;
+      if (!(await confirmBox('Eliminar pieza', `Se eliminará "${esc(r.title)}" de la planificación${sib0.length ? ` en sus <b>${sib0.length + 1} cuentas</b>. Para quitarla de una sola, cancele y desmarque esa red` : ''}. No afecta publicaciones ni métricas.`, 'Eliminar', true))) return;
       try { for (const x of [...sib0, r]) await store.deletePlan(x.id); toast('Pieza eliminada'); m.close(); ctx.rerender(); } catch (err) { toast('No se pudo eliminar: ' + err.message); }
     });
     // keep: al automatizar, las cuentas desmarcadas conservan su pieza planificada (solo no se programan).
@@ -629,13 +636,14 @@ ${esc(r.copy || '')}</textarea></label>
       sync();
       if (!f.reportValidity()) return null;
       const acc = s.accounts.find((x) => x.id === r.account_id);
-      if (!acc) { toast('Elija una cuenta'); return null; }
-      const row = { id: r.id, title: r.title.trim(), topic: (r.topic || '').trim() || null, account_id: acc.id, platform: acc.platform, unit_id: acc.unit_id || null, format: r.format || null, planned_date: r.planned_date, planned_time: r.planned_time || null,
+      if (!acc) { toast('Elija dónde se publica'); return null; }
+      const own = had.find((x) => x.account_id === acc.id); // si quitó la cuenta principal, sigue la fila de otra que ya existía
+      const row = { id: own?.id || r.id, title: r.title.trim(), topic: (r.topic || '').trim() || null, account_id: acc.id, platform: acc.platform, unit_id: acc.unit_id || null, format: formatFor(acc.platform, r.format) || null, planned_date: r.planned_date, planned_time: r.planned_time || null,
         funnel_stage: r.funnel_stage || null, status: (f.status.disabled ? orig.status : r.status) || 'idea', copy: r.copy || null, script: r.script || null, objective: (r.objective || '').trim() || null, idea: (r.idea || '').trim() || null, creator_id: (isStaff ? r.creator_id : (orig.creator_id || store.user.creator_id)) || null, calendar: r.calendar ?? (L.plCal || ''), ...(canPublish() ? { media: r.media || [] } : {}), ...(canPublish() && store.planHas('audio') ? { audio: r.audio || null } : {}) };
       const changed = !isNew && CONTENT.filter((k) => String(row[k] ?? '') !== String(orig[k] ?? ''));
       if (locked && changed.length) { row.status = 'en_revision'; row.submitted_at = new Date().toISOString(); }
       if (!row.id) delete row.id;
-      const gone = sib0.filter((x) => !extra.includes(x.account_id) && x.account_id !== row.account_id);
+      const gone = had.filter((x) => x.id !== row.id && !extra.includes(x.account_id));
       if (gone.length && !keep && !(await confirmBox('¿Quitar esta cuenta?', `Desmarcó <b>${esc(accTxt(s, { _rows: gone }))}</b>. Si continúa, la pieza se borra del calendario de esa cuenta. En las demás sigue igual.`, 'Sí, quitar'))) return null;
       if ((row.copy || '').length > maxOf()) toast(`El copy supera los ${maxOf()} caracteres que admite una de las cuentas elegidas.`);
       try {
@@ -647,7 +655,7 @@ ${esc(r.copy || '')}</textarea></label>
         }
         ctx.local.plMonth = row.planned_date.slice(0, 7);
         if (locked && changed.length) toast('Guardado. Volvió a revisión de marketing.');
-        dirty = false; return id;
+        dirty = false; L.plLastG = pk.group; return id;
       } catch (err) { toast('No se pudo guardar: ' + err.message); return null; }
     };
     f.addEventListener('submit', async (e) => { e.preventDefault(); const id = await save(); if (id) { toast('Guardado'); m.close(); ctx.rerender(); afterSave(ctx, id, { isNew, approved: orig.status !== 'aprobado', art: files(r) !== files(orig) }); } });

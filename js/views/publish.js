@@ -63,7 +63,7 @@ export async function mountPublish(host, o) {
   };
   // Música: aparece solo si la pieza es un reel y sale en Instagram.
   const music = () => {
-    const box = host.querySelector('#pbMu'); if (!box) return; const x = o.now(); const ids = [x.account_id, ...[...o.form.querySelectorAll('[data-multi]:checked')].map((c) => c.dataset.multi)]; const accs = ids.map(accOf).filter(Boolean); const ig = accs.find((a) => a.platform === 'instagram' && a.api_enabled);
+    const box = host.querySelector('#pbMu'); if (!box) return; const x = o.now(); const ids = [...new Set([x.account_id, ...[...o.form.querySelectorAll('[data-multi]:checked')].map((c) => c.dataset.multi)])]; const accs = ids.map(accOf).filter(Boolean); const ig = accs.find((a) => a.platform === 'instagram' && a.api_enabled);
     if (!ig || !['reel', 'video'].includes(x.format) || !store.planHas('audio')) { box.innerHTML = ''; return; }
     const saved = o.saved(); const out = saved && siblings(store.state.content_plan || [], saved).some((y) => ['publicando', 'publicado', 'revisar'].includes(jobOf(store.state.publish_jobs, y.id)?.status));
     box.innerHTML = musicHtml(r.audio, accs.some((a) => a.platform === 'facebook'), !!o.turnOn && !out);

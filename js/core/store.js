@@ -112,10 +112,11 @@ export const store = {
   _missing: new Set(),
   _by(o) { const r = { ...o, updated_by_name: this.user.name || null }; for (const c of this._missing) delete r[c]; return r; },
   async _planTry(fn) {
+    const tried = new Set(); // por llamada: varias a la vez pueden descubrir la misma columna faltante
     for (;;) {
       try { return await fn(); } catch (e) {
-        const c = ['updated_by_name', 'sort_order', 'multi_id', 'audio'].find((k) => !this._missing.has(k) && (e.message || '').includes(k));
-        if (!c) throw e; this._missing.add(c);
+        const c = ['updated_by_name', 'sort_order', 'multi_id', 'audio'].find((k) => !tried.has(k) && (e.message || '').includes(k));
+        if (!c) throw e; tried.add(c); this._missing.add(c);
       }
     }
   },
@@ -125,24 +126,34 @@ export const store = {
     const r = (this.state.content_plan || [])[0];
     return !this._missing.has(col) && (!r || col in r);
   },
-  /** Mueve u ordena piezas del calendario: solo cambia fecha y posición, nunca el contenido. Avisa a la pantalla una sola vez. */
+  /** Mueve u ordena piezas del calendario: solo cambia fecha y posición, nunca el contenido.
+   *  La pantalla cambia de inmediato; lo que no se pueda guardar vuelve a su valor anterior y se lanza el error. */
   async movePlans(patches) {
-    const before = new Map((this.state.content_plan || []).map((r) => [r.id, r])); const now = new Date().toISOString(); const done = new Map();
-    try {
-      for (const { id, ...p } of patches) {
-        if (!this.planHas('sort_order')) delete p.sort_order;
-        if (!Object.keys(p).length) continue;
-        const q = await this._planTry(async () => { const x = this._by({ ...p, updated_at: now }); if (this.adapter.kind === 'supabase') await this.adapter.update('content_plan', id, x); return x; });
-        done.set(id, q);
+    const cur = this.state.content_plan || []; const before = new Map(cur.map((r) => [r.id, r])); const now = new Date().toISOString();
+    const todo = new Map(); for (const { id, ...p } of patches) { if (!this.planHas('sort_order')) delete p.sort_order; if (before.has(id) && Object.keys(p).length) todo.set(id, p); }
+    // Igual que la regla de la base: si un creador cambia la fecha de algo aprobado, vuelve a revisión.
+    const seen = (o, p) => (p.planned_date && p.planned_date !== o.planned_date && this.user.role === 'creador' && this.adapter.kind === 'supabase' && ['aprobado', 'publicado'].includes(o.status) ? { ...p, status: 'en_revision' } : p);
+    this.state.content_plan = cur.map((r) => (todo.has(r.id) ? { ...r, ...seen(r, todo.get(r.id)), updated_at: now } : r));
+    this.emit();
+    if (this.adapter.kind === 'local') await this.adapter.save('content_plan', this.state.content_plan);
+    else {
+      const send = ([id, p]) => this._planTry(() => this.adapter.update('content_plan', id, this._by({ ...p, updated_at: now })));
+      const ids = [...todo]; const res = await Promise.allSettled(ids.map(send)); const bad = res.map((x, i) => (x.status === 'rejected' ? ids[i] : null)).filter(Boolean);
+      if (bad.length) {
+        const undo = new Map(bad); for (const [id] of bad) todo.delete(id);
+        // Solo se revierte lo que nadie volvió a cambiar mientras se guardaba.
+        this.state.content_plan = this.state.content_plan.map((r) => { const p = undo.get(r.id); if (!p) return r; const o = before.get(r.id); const x = { ...r }; for (const k of Object.keys(seen(o, p))) if (x[k] === seen(o, p)[k]) x[k] = o[k]; return x; });
+        this.emit();
       }
-    } finally {
-      this.state.content_plan = (this.state.content_plan || []).map((r) => (done.has(r.id) ? { ...r, ...done.get(r.id) } : r));
-      if (this.adapter.kind === 'local') await this.adapter.save('content_plan', this.state.content_plan);
-      this.emit();
+      await this._moveLog(todo, before); if (bad.length) throw res.find((x) => x.status === 'rejected').reason;
+      return;
     }
-    for (const [id, q] of done) {
-      const old = before.get(id);
-      if (q.planned_date && old && q.planned_date !== old.planned_date) { try { await this.planEvent(id, 'editado', `fecha: ${old.planned_date} → ${q.planned_date}`); } catch (e) { console.warn('plan_events', e.message); } }
+    await this._moveLog(todo, before);
+  },
+  async _moveLog(done, before) {
+    for (const [id, p] of done) {
+      const old = before.get(id).planned_date;
+      if (p.planned_date && p.planned_date !== old) { try { await this.planEvent(id, 'editado', `fecha: ${old} → ${p.planned_date}`); } catch (e) { console.warn('plan_events', e.message); } }
     }
   },
   /** Guarda una publicación y su réplica en otras cuentas (una fila por cuenta). Devuelve { id, failed: [cuentas] }.

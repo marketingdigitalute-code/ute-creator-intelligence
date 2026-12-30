@@ -1,4 +1,6 @@
-// TikTok API for Business · Accounts API (métricas orgánicas): llamadas y conversión de datos.
+// TikTok: llamadas y conversión de datos. Dos vías, según la app con la que autorizó cada cuenta:
+// · 'display'  → TikTok for Developers (Login Kit + Display API). Funciona en modo Sandbox, sin revisión, hasta 10 cuentas. Métricas básicas.
+// · 'business' → API for Business (Accounts API). Requiere aprobación. Agrega alcance, tiempo de visualización y audiencia.
 // Sin dependencias de Deno para poder probarlo con node --test.
 // Cada cuenta de TikTok autoriza por separado: se guarda un token por cuenta (fila 'tiktok:<open_id>').
 export const API = 'https://business-api.tiktok.com/open_api/v1.3';
@@ -79,3 +81,27 @@ export function matchAccount(accounts: any[], openId: string, username: string |
 
 /** Id del video dentro de un enlace de TikTok (para reconocer publicaciones que ya se habían importado por archivo). */
 export const idFromUrl = (url: string | null) => String(url || '').match(/\/(?:video|photo)\/(\d+)/)?.[1] || null;
+
+// ---------- Vía 'display' ----------
+export const OPEN_API = 'https://open.tiktokapis.com/v2';
+export const DISPLAY_SCOPES = 'user.info.basic,user.info.profile,user.info.stats,video.list';
+export const DISPLAY_VIDEO = ['id', 'create_time', 'title', 'video_description', 'duration', 'cover_image_url', 'share_url', 'view_count', 'like_count', 'comment_count', 'share_count'];
+
+/** Pide o renueva el permiso de una cuenta. Devuelve { access_token, refresh_token, expires_in, open_id… }. */
+export async function displayToken(params: Record<string, string>) {
+  const r = await fetch(`${OPEN_API}/oauth/token/`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params).toString() });
+  const b = await r.json();
+  if (!b.access_token) throw new Error(b.error_description || b.error?.message || b.message || 'respuesta sin permiso');
+  return b;
+}
+export async function display(path: string, token: string, fields: string[], body?: Record<string, unknown>) {
+  const r = await fetch(`${OPEN_API}/${path}?fields=${fields.join(',')}`, { method: body ? 'POST' : 'GET',
+    headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const b = await r.json();
+  if (b.error && b.error.code !== 'ok') throw new Error(`TikTok ${path}: ${b.error.message || b.error.code} (${b.error.code})`);
+  return b.data || {};
+}
+/** Lleva un video de la Display API a los nombres de la Accounts API. Lo que esta vía no entrega queda sin dato, nunca en cero. */
+export const fromDisplay = (v: any) => ({ item_id: v.id, create_time: v.create_time, caption: v.video_description || v.title, share_url: v.share_url, thumbnail_url: v.cover_image_url,
+  video_duration: v.duration, media_type: /\/photo\//.test(v.share_url || '') ? 'PHOTO' : 'VIDEO', video_views: v.view_count, likes: v.like_count, comments: v.comment_count, shares: v.share_count });
+export const userFromUrl = (url: string | null) => String(url || '').match(/tiktok\.com\/@([\w.]+)/)?.[1] || null;
