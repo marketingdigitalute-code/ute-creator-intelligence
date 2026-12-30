@@ -3,8 +3,8 @@ import { esc, modal, toast, PLAT_COLOR } from '../ui/components.js';
 import { PLATFORMS, FORMATS } from '../core/analytics.js';
 import { store } from '../core/store.js';
 import { formatFor, siblings } from '../core/plan-order.js';
-import { checkPiece, isAuto, liveJob, missingPlatforms, pairAccount, planInstant, staleJob, tiktokNote, tiktokState } from '../core/publish.js';
-import { reminderOf } from './aviso.js';
+import { checkPiece, isAuto, liveJob, missingPlatforms, pairAccount, planInstant, planKey, staleJob, tiktokNote, tiktokState } from '../core/publish.js';
+import { canRemind, openReady, reminderOf, setReminder } from './aviso.js';
 import { accName, accOf, askAuthorize, canPublish, ecTime, links, mediaHtml } from './publish.js';
 
 const ORDER = ['instagram', 'facebook', 'tiktok'];
@@ -57,7 +57,7 @@ export async function automate(ctx, drafts, save) {
   let rows = null;
   if (todo.length) { if (!(await askAuthorize(todo, false, { manual, save: async () => { rows = await store2(); return rows && rows.filter((r) => isAuto(r.platform) && !liveJob(store.state.publish_jobs, r)); } }))) return; }
   else { rows = await store2(); if (rows && auto.length) toast('Ya estaba automatizada con estos datos.', 'ok'); }
-  for (const r of (rows || []).filter((x) => x.platform === 'tiktok' && x.status !== 'publicado' && (store.isAdmin() ? ttOpen(x) : tiktokState(store.state.plan_events, x) !== 'lista'))) await tiktokPack(r);
+  for (const r of (rows || []).filter((x) => x.platform === 'tiktok' && x.status !== 'publicado' && (store.isAdmin() ? ttOpen(x) : !reminderOf(x.id) && tiktokState(store.state.plan_events, x) !== 'lista'))) await tiktokPack(r);
   ctx.rerender();
 }
 
@@ -86,7 +86,7 @@ function askMore(ctx, r) {
   });
 }
 
-const ttOpen = (r) => r.platform === 'tiktok' && r.status === 'aprobado' && tiktokState(store.state.plan_events, r) !== 'lista';
+const ttOpen = (r) => r.platform === 'tiktok' && r.status === 'aprobado' && !reminderOf(r.id) && tiktokState(store.state.plan_events, r) !== 'lista';
 /** Pieza aprobada: qué red sale sola, cuál va a mano y qué le falta a cada una. */
 async function offerSchedule(rows) {
   if (!canPublish()) return;
@@ -110,9 +110,11 @@ async function offerSchedule(rows) {
 /** Paquete para TikTok Studio: archivo, copy y hora, con la marca de "ya la programé". */
 async function tiktokPack(r) {
   const media = r.media || []; const [view, down] = await Promise.all([links(media), links(media, true)]); const changed = tiktokState(store.state.plan_events, r) === 'cambio'; const at = planInstant(r);
+  const av = canRemind() && store.canAutomate() && media.length && r.planned_time && at > new Date() && !changed;
   const far = at - Date.now() > 10 * 864e5; const past = r.planned_time && at < new Date();
   await new Promise((done) => {
     const m = modal(`<div class="modal-head"><h2>${changed ? 'Actualizar en TikTok' : 'Programar en TikTok'}</h2><button class="btn ghost" data-close aria-label="Cerrar">✕</button></div>
+      ${av ? `<div class="pl-note"><div><b>Desde el celular, sin descargar nada.</b><p>A esa hora le llega un aviso: lo toca, elige TikTok, pega el copy y publica.</p><button type="button" class="btn sm primary" id="ttAv">Avisarme al celular</button></div></div><p class="small muted">O déjela programada ahora desde la computadora:</p>` : ''}
       ${changed ? '<div class="pl-note warn"><b>La pieza cambió después de programarla en TikTok.</b><p>TikTok no deja editar un video programado: bórrelo en TikTok Studio y súbalo otra vez con estos datos.</p></div>' : ''}
       <p><b>${esc(accOf(r.account_id)?.handle || '')}</b> · ${r.planned_time ? `<b>${ecTime(at)}</b>` : `<b>${esc(r.planned_date)}</b> <span class="pb-no">(falta la hora)</span>`}</p>
       <ol><li>Descargue el archivo.${media.length ? '' : ' <span class="pb-no">Todavía no hay arte o video en la pieza.</span>'}<div class="pb-ms">${mediaHtml(media, view, false)}</div><span class="row pb-acts">${media.filter((x) => down[x.path]).map((x, i) => `<a class="btn sm" href="${esc(down[x.path])}" target="_blank" rel="noopener">Descargar${media.length > 1 ? ` ${i + 1}` : ''}</a>`).join('')}</span></li>
@@ -121,16 +123,20 @@ async function tiktokPack(r) {
       ${far ? '<p class="small pb-warn">Faltan más de 10 días. Algunas cuentas de TikTok todavía no aceptan una fecha tan lejana.</p>' : past ? '<p class="small pb-warn">La fecha planificada ya pasó: cámbiela en la pieza o publíquelo ahora.</p>' : ''}
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-close>Después</button><button class="btn primary" id="ttDone">Ya la programé en TikTok</button></div>`, { onClose: done });
     m.el.querySelector('#ttCopy')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(r.copy); toast('Copy copiado', 'ok'); } catch { toast('No se pudo copiar. Selecciónelo a mano.', 'err'); } });
+    m.el.querySelector('#ttAv')?.addEventListener('click', async (e) => { e.target.disabled = true; if (await setReminder([r], true)) { toast(`Le avisamos al celular el ${ecTime(at)}`, 'ok'); m.close(); } else e.target.disabled = false; });
     m.el.querySelector('#ttDone').addEventListener('click', async (e) => { e.target.disabled = true; try { await store.planEvent(r.id, 'comentario', tiktokNote(r)); toast('Anotado. Si la pieza cambia, ARTI le avisará.', 'ok'); m.close(); } catch (err) { toast('No se pudo anotar: ' + err.message, 'err'); e.target.disabled = false; } });
   });
 }
 const ttChip = (st) => (st === 'lista' ? '<span class="pl-st" style="--sc:#2F7D5B">Programada en TikTok</span>' : st === 'cambio' ? '<span class="pl-st" style="--sc:#C2412D">Cambió: actualizar en TikTok</span>' : '<span class="pl-st" style="--sc:#9A948A">Por programar a mano</span>');
 export function tiktokLine(r) {
-  const st = tiktokState(store.state.plan_events, r);
+  const st = tiktokState(store.state.plan_events, r); const g = r.status !== 'publicado' && reminderOf(r.id);
+  if (g) return `<li><b>${esc(accName(r.account_id))}</b> <span class="pl-st" style="--sc:#2F7D5B">Aviso al celular</span> <span class="small">${g.sent_key === planKey(r) ? (g.devices ? 'Avisado · falta publicarla' : esc(g.last_error || 'Enviando el aviso')) : ecTime(planInstant(r))}</span> <button type="button" class="btn sm" data-ttready="${esc(r.id)}">Ver cómo queda lista</button>${store.canAutomate() ? ` <button type="button" class="btn sm" data-ttoff="${esc(r.id)}">Quitar aviso</button>` : ''}</li>`;
   return `<li><b>${esc(accName(r.account_id))}</b> ${ttChip(st)} ${r.status === 'aprobado' ? `<button type="button" class="btn sm" data-ttpack="${esc(r.id)}">${st === 'lista' ? 'Ver datos' : 'Preparar para TikTok'}</button>` : r.status === 'publicado' ? '' : '<span class="small pb-no">Falta marcar la pieza como aprobada.</span>'}</li>`;
 }
 export function bindTiktok(el, after, can = () => true) {
   el.querySelectorAll('[data-ttpack]').forEach((b) => b.addEventListener('click', async (e) => { e.stopPropagation(); if (!can()) return toast('Guarde primero los cambios de la pieza y vuelva a abrirla.'); const r = plan().find((x) => x.id === b.dataset.ttpack); if (r) { await tiktokPack(r); after(); } }));
+  el.querySelectorAll('[data-ttready]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openReady(b.dataset.ttready, after); }));
+  el.querySelectorAll('[data-ttoff]').forEach((b) => b.addEventListener('click', async (e) => { e.stopPropagation(); b.disabled = true; if (await setReminder([{ id: b.dataset.ttoff }], false)) toast('Aviso apagado', 'ok'); after(); }));
 }
 
 const today = () => new Date(Date.now() - 5 * 36e5).toISOString().slice(0, 10);

@@ -148,7 +148,11 @@ Qué admite: post, carrusel (2 a 10), reel e historia (1 imagen, o 1 video de ha
 
 Hoy: ARTI entrega el video, el copy y la hora para TikTok Studio, y la persona marca "Ya la programé". Si la pieza cambia después, avisa que hay que actualizarla; TikTok no deja editar un video programado, hay que borrarlo y subirlo de nuevo.
 
-Vías para automatizarlo (revisado el 24 dic 2026):
+También se puede pedir **aviso al celular**: a la hora de la pieza llega la notificación, se abre TikTok con el video ya cargado y se pega el copy. No usa ningún permiso de TikTok.
+
+La conexión de las cuentas (app "ARTI UTE", en Sandbox) solo tiene permisos de lectura: `user.info.basic`, `user.info.profile`, `user.info.stats` y `video.list`. No sirve para publicar, y [Sandbox no permite videos públicos](https://developers.tiktok.com/docs/en/add-a-sandbox) por la Content Posting API.
+
+Vías para automatizarlo (revisado el 30 dic 2026):
 - **API for Business, Accounts API** ([publicar en una cuenta propia](https://business-api.tiktok.com/portal/docs/publish-a-public-video-post-to-an-owned-account/v1.3)): la adecuada para cuentas institucionales. Según guías de terceros exige registro como empresa con correo y web del mismo dominio, un formulario de acceso (desde marzo de 2026) y la revisión de la app. (probable: falta confirmar los requisitos en el portal, que no se pudo leer completo.)
 - **Content Posting API, Direct Post**: descartada. Sus [normas](https://developers.tiktok.com/docs/en/content-sharing-guidelines) ponen como uso no aceptado una herramienta para subir contenido a las cuentas que administra el propio equipo, y sin auditoría todo sale privado.
 - **Content Posting API, bandeja de entrada** ([video.upload](https://developers.tiktok.com/docs/en/content-posting-api-reference-upload-video)): deja el video en el teléfono de quien maneja la cuenta, que debe terminarlo a mano; hasta 5 pendientes por día. Ahorra poco frente a TikTok Studio.
